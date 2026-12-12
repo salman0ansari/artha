@@ -1,5 +1,6 @@
 //! A single SQLite owner off the window thread. Only one page and the selected
-//! history cross the UI boundary. Sample and local workspaces never share a DB.
+//! history cross the UI boundary for charts. Research uses one bounded result. Sample and local workspaces never share a DB.
+use crate::research::{Panel, Query, Sheet};
 use anyhow::{Result, ensure};
 use artha_data::{DEMO_SOURCE, Database};
 use artha_domain::Bar;
@@ -71,7 +72,10 @@ impl Snapshot {
 }
 
 type Response = Result<Snapshot>;
-pub type Job = (View, Edit, oneshot::Sender<Response>);
+pub enum Job {
+    Chart(View, Edit, oneshot::Sender<Response>),
+    Research(Query, oneshot::Sender<Result<Sheet>>),
+}
 
 pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
     let (tx, rx) = mpsc::sync_channel::<Job>(1);
@@ -80,32 +84,49 @@ pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
         .spawn(move || {
             let mut sample = None;
             let mut local = None;
-            for (view, edit, reply) in rx {
-                let response = (|| {
-                    let slot = if view.demo { &mut sample } else { &mut local };
-                    if slot.is_none() {
-                        let db = if view.demo {
-                            let db = Database::memory()?;
-                            db.load_demo()?;
-                            db
-                        } else {
-                            Database::open(match &path {
-                                Some(p) => p.clone(),
-                                None => artha_data::default_path()?,
-                            })?
-                        };
-                        *slot = Some(db);
+            for job in rx {
+                let demo = match job {
+                    Job::Chart(ref view, ..) => view.demo,
+                    Job::Research(query, reply) if query.panel != Panel::Breadth => {
+                        let result = query.read(None);
+                        let _ = reply.send(result);
+                        continue;
                     }
-                    read(
-                        slot.as_ref().expect("database was initialized"),
-                        &view,
-                        edit,
-                    )
-                })();
-                let _ = reply.send(response);
+                    Job::Research(ref query, _) => query.demo,
+                };
+                let slot = if demo { &mut sample } else { &mut local };
+                let db = database(slot, demo, &path);
+                match job {
+                    Job::Chart(view, edit, reply) => {
+                        let _ = reply.send(db.and_then(|db| read(db, &view, edit)));
+                    }
+                    Job::Research(query, reply) => {
+                        let _ = reply.send(db.and_then(|db| query.read(Some(db))));
+                    }
+                }
             }
         })?;
     Ok(tx)
+}
+
+fn database<'a>(
+    slot: &'a mut Option<Database>,
+    demo: bool,
+    path: &Option<PathBuf>,
+) -> Result<&'a Database> {
+    if slot.is_none() {
+        *slot = Some(if demo {
+            let db = Database::memory()?;
+            db.load_demo()?;
+            db
+        } else {
+            Database::open(match path {
+                Some(p) => p.clone(),
+                None => artha_data::default_path()?,
+            })?
+        });
+    }
+    Ok(slot.as_ref().expect("database was initialized"))
 }
 
 fn read(db: &Database, view: &View, edit: Edit) -> Response {
@@ -189,7 +210,7 @@ mod tests {
         let worker = spawn(Some(dir.path().join("workspace.db"))).unwrap();
         let request = |view: View, edit: Edit| {
             let (tx, mut rx) = oneshot::channel();
-            worker.send((view, edit, tx)).unwrap();
+            worker.send(Job::Chart(view, edit, tx)).unwrap();
             for _ in 0..500 {
                 if let Some(result) = rx.try_recv().unwrap() {
                     return result;

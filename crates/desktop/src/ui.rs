@@ -1,10 +1,12 @@
 //! The workspace is rendered by GPUI, including the price and volume canvas.
 //! None of the figures, dates or source labels come from a network service.
+mod panels;
 use super::{
     Action, Desk,
     chart::{self, Plot, RANGES},
     store::{PAGE, Row},
 };
+use crate::research::Panel;
 use artha_domain::format_inr;
 use gpui::{
     Context, CursorStyle, Div, ExternalPaths, FontWeight, Window, div, prelude::*, px, relative,
@@ -167,10 +169,34 @@ impl Desk {
                     [10., 22., 16., 27.].map(|h| div().w(px(4.)).h(px(h)).bg(rgb(COPPER))),
                 ))
                 .child(label("Artha", 26., INK).font_family(SERIF));
+        let group = self.explorer.panel;
+        let navigation = row()
+            .gap_1()
+            .child(button(
+                "chart-tab",
+                "Chart",
+                Action::Panel(None),
+                choice(group.is_none()),
+                cx,
+            ))
+            .child(button(
+                "market-tab",
+                "Market",
+                Action::Panel(Some(Panel::Breadth)),
+                choice(group.is_some_and(Panel::market)),
+                cx,
+            ))
+            .child(button(
+                "research-tab",
+                "Research",
+                Action::Panel(Some(Panel::Filings)),
+                choice(group.is_some_and(|p| !p.market())),
+                cx,
+            ));
         let source = if demo {
-            "Isolated demo  /  Synthetic prices"
+            "Synthetic demo"
         } else {
-            "Local data  /  Historical prices"
+            "Local  /  Not live"
         };
         row()
             .w_full()
@@ -181,21 +207,27 @@ impl Desk {
             .border_b_1()
             .border_color(rgb(EDGE))
             .justify_between()
-            .child(row().gap_5().child(brand).child(rule()).child(label(
-                source,
-                13.,
-                if demo { COPPER } else { MUTED },
-            )))
+            .child(
+                row()
+                    .gap_4()
+                    .child(brand)
+                    .child(rule())
+                    .child(navigation)
+                    .child(rule())
+                    .child(label(source, 13., if demo { COPPER } else { MUTED })),
+            )
             .child(
                 row()
                     .gap_2()
-                    .child(button(
-                        "reload",
-                        "Reload",
-                        Action::Refresh,
-                        if busy { Tone::Disabled } else { Tone::Quiet },
-                        cx,
-                    ))
+                    .when(group.is_none(), |s| {
+                        s.child(button(
+                            "reload",
+                            "Reload",
+                            Action::Refresh,
+                            if busy { Tone::Disabled } else { Tone::Quiet },
+                            cx,
+                        ))
+                    })
                     .child(button(
                         "switch",
                         if demo { "Use local data" } else { "Try demo" },
@@ -207,7 +239,7 @@ impl Desk {
                         },
                         cx,
                     ))
-                    .when(!demo, |s| {
+                    .when(!demo && group.is_none(), |s| {
                         s.child(button(
                             "import",
                             "Open CSV",
@@ -818,6 +850,10 @@ impl Desk {
                 .child(label(error, 12., DOWN).flex_1().truncate())
                 .child(label("Esc  Dismiss", 11., MUTED));
         }
+        if self.explorer.panel.is_some() {
+            return bar.child(label("Read only   /   IST   /   Not live", 12., MUTED).flex_1())
+                .child(label("Tab   Edit      Enter   Apply      ↑↓   Inspect      PgUp / PgDn   Page      Esc   Back", 11., MUTED));
+        }
         let status = if self.loading {
             "Reading workspace…"
         } else if self.picking {
@@ -862,14 +898,16 @@ impl Render for Desk {
             .on_drop(cx.listener(Self::dropped))
             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(rgb(COPPER)))
             .child(self.header(cx))
-            .child(
+            .child(if let Some(panel) = self.explorer.panel {
+                self.research_panel(panel, compact, viewport.height.into(), cx)
+            } else {
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
                     .child(self.sidebar(compact, viewport.height.into(), cx))
-                    .child(self.detail(compact, cx)),
-            )
+                    .child(self.detail(compact, cx))
+            })
             .child(self.footer())
     }
 }

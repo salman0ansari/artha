@@ -2,7 +2,7 @@ use crate::input;
 use anyhow::{Context, Result, bail, ensure};
 use artha_domain::{normalize_instrument, validate_date};
 use serde::Serialize;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 const HEADER: &str = "event_id,announced_on,event_date,status,kind,instrument,title,source";
 
@@ -13,6 +13,25 @@ pub enum EventKind {
     Policy,
     Earnings,
     Corporate,
+    Dividend,
+    Split,
+    Bonus,
+    Buyback,
+}
+
+impl EventKind {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Macro => "macro",
+            Self::Policy => "policy",
+            Self::Earnings => "earnings",
+            Self::Corporate => "corporate",
+            Self::Dividend => "dividend",
+            Self::Split => "split",
+            Self::Bonus => "bonus",
+            Self::Buyback => "buyback",
+        }
+    }
 }
 
 /// A scheduled event, not confirmation that a release or meeting occurred.
@@ -30,6 +49,30 @@ pub struct Event {
 /// Scheduled events in [as_of, through] as known by the end of as_of. A
 /// reschedule out of the window supersedes the original date. Dates are IST.
 pub fn calendar(path: impl AsRef<Path>, as_of: &str, through: &str) -> Result<Vec<Event>> {
+    calendar_filtered(path, as_of, through, None, &[])
+}
+
+/// Filter explicit scheduled types and optionally restrict to a named issuer
+/// set supplied by the caller. A present but empty set returns no rows.
+/// Market-wide events are omitted when an issuer set is selected.
+pub fn calendar_filtered(
+    path: impl AsRef<Path>,
+    as_of: &str,
+    through: &str,
+    instruments: Option<&[String]>,
+    kinds: &[EventKind],
+) -> Result<Vec<Event>> {
+    let instruments = instruments
+        .map(|ids| {
+            ensure!(
+                ids.len() <= 2_000,
+                "calendar supports at most 2000 instruments"
+            );
+            ids.iter()
+                .map(|id| normalize_instrument(id))
+                .collect::<Result<BTreeSet<_>>>()
+        })
+        .transpose()?;
     validate_date(as_of)?;
     validate_date(through)?;
     ensure!(as_of <= through, "through must be on or after as_of");
@@ -38,7 +81,13 @@ pub fn calendar(path: impl AsRef<Path>, as_of: &str, through: &str) -> Result<Ve
     let mut visible: Vec<Event> = revisions
         .into_iter()
         .flatten()
-        .filter(|e| (as_of..=through).contains(&e.event_date.as_str()))
+        .filter(|e| {
+            (as_of..=through).contains(&e.event_date.as_str())
+                && (kinds.is_empty() || kinds.contains(&e.kind))
+                && instruments
+                    .as_ref()
+                    .is_none_or(|ids| e.instrument.as_ref().is_some_and(|id| ids.contains(id)))
+        })
         .collect();
     visible.sort_unstable_by(|a, b| {
         a.event_date
@@ -78,6 +127,10 @@ fn event(fields: [String; 8]) -> Result<(String, String, Option<Event>)> {
         "policy" => EventKind::Policy,
         "earnings" => EventKind::Earnings,
         "corporate" => EventKind::Corporate,
+        "dividend" => EventKind::Dividend,
+        "split" => EventKind::Split,
+        "bonus" => EventKind::Bonus,
+        "buyback" => EventKind::Buyback,
         _ => bail!("unsupported event kind"),
     };
     let instrument = match kind {

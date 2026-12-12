@@ -7,7 +7,7 @@ mod calendar;
 mod filings;
 mod input;
 
-pub use calendar::{Event, EventKind, calendar};
+pub use calendar::{Event, EventKind, calendar, calendar_filtered};
 pub use filings::{Fundamental, Scope, fundamentals};
 
 #[cfg(test)]

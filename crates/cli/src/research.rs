@@ -177,23 +177,92 @@ pub fn fundamentals(file: &Path, instrument: &str, as_of: &str, out: &Output) ->
     })
 }
 
-pub fn calendar(file: &Path, as_of: &str, through: &str, out: &Output) -> Result<()> {
+#[derive(Args)]
+pub struct Calendar {
+    file: PathBuf,
+    as_of: String,
+    through: String,
+    /// Include scheduled issuer events in this local watchlist.
+    #[arg(long, conflicts_with = "instrument")]
+    watchlist: Option<String>,
+    /// Include scheduled events for this exact instrument; repeat to include more.
+    #[arg(long)]
+    instrument: Vec<String>,
+    /// Include these event types; repeat to choose more than one.
+    #[arg(long, value_enum)]
+    kind: Vec<CalendarKind>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CalendarKind {
+    Macro,
+    Policy,
+    Earnings,
+    Corporate,
+    Dividend,
+    Split,
+    Bonus,
+    Buyback,
+}
+
+impl From<CalendarKind> for artha_research::EventKind {
+    fn from(kind: CalendarKind) -> Self {
+        match kind {
+            CalendarKind::Macro => Self::Macro,
+            CalendarKind::Policy => Self::Policy,
+            CalendarKind::Earnings => Self::Earnings,
+            CalendarKind::Corporate => Self::Corporate,
+            CalendarKind::Dividend => Self::Dividend,
+            CalendarKind::Split => Self::Split,
+            CalendarKind::Bonus => Self::Bonus,
+            CalendarKind::Buyback => Self::Buyback,
+        }
+    }
+}
+
+pub fn calendar(args: Calendar, db: Option<PathBuf>, out: &Output) -> Result<()> {
     ensure!(
         !out.demo,
         "calendar files are separate from the synthetic market demo"
     );
-    let events = artha_research::calendar(file, as_of, through)?;
+    let Calendar {
+        file,
+        as_of,
+        through,
+        watchlist,
+        instrument,
+        kind,
+    } = args;
+    let scope = if let Some(name) = &watchlist {
+        let path = workspace(db)?;
+        ensure!(path.is_file(), "watchlist workspace does not exist");
+        let data = Database::open(path)?;
+        ensure!(
+            data.watchlists()?.iter().any(|x| x == name.trim()),
+            "unknown watchlist"
+        );
+        Some(data.watchlist(name)?)
+    } else {
+        (!instrument.is_empty()).then_some(instrument)
+    };
+    let kinds: Vec<_> = kind.into_iter().map(Into::into).collect();
+    let events =
+        artha_research::calendar_filtered(file, &as_of, &through, scope.as_deref(), &kinds)?;
     out.show(&events, |o| {
         writeln!(o, "Scheduled events known on {as_of} through {through}")?;
+        if let Some(name) = &watchlist {
+            writeln!(o, "Scope: current members of {name}")?;
+        }
         if events.is_empty() {
             writeln!(o, "No eligible local events.")?;
         }
         for e in &events {
             writeln!(
                 o,
-                "{} · {} · {} · {}",
+                "{} · {} · {} · {} · {}",
                 e.event_date,
                 e.instrument.as_deref().unwrap_or("Market"),
+                e.kind.label(),
                 e.title,
                 e.source
             )?;

@@ -40,7 +40,8 @@ cargo run --locked -p artha-desktop -- --demo
 
 ## Your data
 
-Ordinary mode reads your local workspace, not a live market feed. Use `artha path`, `--db prices.sqlite3`, or `ARTHA_DB` to locate or select it. Use an authorized data export and keep market data and credentials out of the repository.
+Ordinary mode reads your local workspace, not a live market feed.
+You can separately fetch optional [read-only Upstox quotes](docs/live-quotes.md) with your own token. Use `artha path`, `--db prices.sqlite3`, or `ARTHA_DB` to locate or select it. Use an authorized data export and keep market data and credentials out of the repository.
 
 ```csv
 instrument,date,open,high,low,close,volume,source

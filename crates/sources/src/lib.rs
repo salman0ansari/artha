@@ -10,7 +10,7 @@ mod udiff;
 pub use amfi::{Nav, parse_amfi, read_amfi};
 pub use history::{DailyRequest, parse_upstox, read_upstox};
 #[cfg(feature = "upstox")]
-pub use online::Upstox;
+pub use online::{LtpQuote, LtpRequest, LtpSnapshot, Upstox, parse_upstox_ltp};
 pub use udiff::{EquitySnapshot, parse_nse_udiff, read_nse_udiff};
 
 use serde::Serialize;
@@ -37,21 +37,24 @@ pub enum Error {
         "expected an equity key, matching exchange and inclusive ISO dates spanning at most 366 days"
     )]
     Request,
-    #[error("invalid historical candle response")]
+    #[cfg(feature = "upstox")]
+    #[error("expected 1 to 500 distinct NSE_EQ|ISIN or BSE_EQ|ISIN equity keys")]
+    LtpRequest,
+    #[error("invalid Upstox response")]
     Response,
     #[error("invalid, duplicate or out-of-range daily candle at position {0}")]
     Candle(usize),
     #[cfg(feature = "upstox")]
-    #[error("set ARTHA_UPSTOX_ACCESS_TOKEN privately for the optional history client")]
+    #[error("set ARTHA_UPSTOX_ACCESS_TOKEN privately for the optional Upstox client")]
     Token,
     #[cfg(feature = "upstox")]
-    #[error("history request failed or timed out")]
+    #[error("Upstox request failed or timed out")]
     Transport,
     #[cfg(feature = "upstox")]
-    #[error("history service returned HTTP {0}")]
+    #[error("Upstox returned HTTP {0}")]
     Status(u16),
     #[cfg(feature = "upstox")]
-    #[error("local request limit reached; wait before requesting another series")]
+    #[error("local request limit reached; wait before another Upstox request")]
     Throttled,
 }
 

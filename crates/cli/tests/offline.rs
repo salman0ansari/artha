@@ -345,3 +345,51 @@ fn udiff_is_local_inspect_first_and_research_only() {
     let portfolio = json(artha(&db, &["--json", "ledger", "mark"]));
     assert_eq!(portfolio["data"]["market_value_paise"], 10125);
 }
+
+#[test]
+fn live_quotes_are_opt_in_and_never_use_the_offline_demo_or_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("unused.sqlite3");
+    let key = "NSE_EQ|INZ000000001";
+    let call = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_artha"))
+            .env("ARTHA_DB", &db)
+            .env_remove("ARTHA_UPSTOX_ACCESS_TOKEN")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    #[cfg(not(feature = "upstox"))]
+    {
+        let failure = call(&["live", key]);
+        assert!(!failure.status.success());
+        assert!(String::from_utf8_lossy(&failure.stderr).contains("unrecognized subcommand"));
+    }
+    #[cfg(feature = "upstox")]
+    {
+        let help = ok(call(&["live", "--help"]));
+        assert!(help.contains("read-only Upstox"));
+        for (args, expected) in [
+            (
+                vec!["--demo", "live", key],
+                "disabled in the synthetic demo",
+            ),
+            (
+                vec!["--db", db.to_str().unwrap(), "live", key],
+                "never open a workspace",
+            ),
+            (vec!["live", key], "ARTHA_UPSTOX_ACCESS_TOKEN"),
+        ] {
+            let failure = call(&args);
+            assert!(!failure.status.success());
+            assert!(
+                String::from_utf8_lossy(&failure.stderr).contains(expected),
+                "{:?} => {}",
+                args,
+                String::from_utf8_lossy(&failure.stderr)
+            );
+            assert!(failure.stdout.is_empty());
+        }
+    }
+    assert!(!db.exists());
+}

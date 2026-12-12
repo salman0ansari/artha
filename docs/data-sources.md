@@ -87,7 +87,8 @@ environment variable `ARTHA_UPSTOX_ACCESS_TOKEN`. Never put it in command
 arguments, shell history, shared logs or repository files. Clear it after use.
 
 Each invocation makes at most one HTTPS GET to `api.upstox.com` for the given
-key and dates. Redirects, proxies and retries are disabled. The client has a
+key and dates. For a separate, import-free last-traded snapshot, see [read-only
+live quotes](live-quotes.md). Redirects, proxies and retries are disabled. The client has a
 15-second timeout and allows one request at a time, at least two seconds apart
 **within one process**. Separate CLI runs do not share a limiter. Follow the
 provider’s limits; there is no token refresh or order placement.

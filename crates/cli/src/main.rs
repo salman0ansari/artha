@@ -1,3 +1,5 @@
+#[cfg(feature = "upstox")]
+mod live;
 mod local;
 mod market;
 mod research;
@@ -52,6 +54,13 @@ enum Command {
     },
     /// List instruments with imported bars.
     Instruments,
+    /// Request a read-only Upstox last-traded quote snapshot without opening a workspace.
+    #[cfg(feature = "upstox")]
+    Live {
+        /// Verified Upstox NSE_EQ|ISIN or BSE_EQ|ISIN keys. Quote keys in shell commands.
+        #[arg(required = true, num_args = 1..)]
+        keys: Vec<String>,
+    },
     /// Show the last available local bar, not a live quote.
     Quote { instrument: String },
     /// Show recent local daily bars in date order.
@@ -247,6 +256,8 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Market { command } => return market::market(command, cli.db, &output),
         Command::Source { command } => return research::source(command, cli.db, &output),
+        #[cfg(feature = "upstox")]
+        Command::Live { keys } => return live::quote(&keys, cli.db.as_deref(), &output),
         Command::Fundamentals {
             file,
             instrument,
@@ -281,6 +292,8 @@ fn run(cli: Cli) -> Result<()> {
         Database::open(path).context("could not open the local market workspace")?
     };
     match command {
+        #[cfg(feature = "upstox")]
+        Command::Live { .. } => unreachable!("handled before opening the workspace"),
         #[cfg(feature = "local-notes")]
         Command::Note { .. } => unreachable!("handled before opening the workspace"),
         Command::Path

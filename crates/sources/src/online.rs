@@ -1,4 +1,7 @@
 //! Optional, synchronous and intentionally narrow. No discovery, refresh or order APIs.
+mod ltp;
+pub use ltp::{LtpQuote, LtpRequest, LtpSnapshot, parse_upstox_ltp};
+
 use crate::{Batch, DailyRequest, Error, Result, history};
 use artha_domain::Bar;
 use reqwest::{
@@ -62,7 +65,11 @@ impl Upstox {
 
     /// Explicitly perform one authenticated GET, with no retries or redirects.
     pub fn daily(&self, request: &DailyRequest) -> Result<Batch<Bar>> {
-        let query = self.build(request)?;
+        let bytes = self.execute_json(self.build(request)?)?;
+        history::decode(&bytes, request, "upstox-https")
+    }
+
+    fn execute_json(&self, query: Request) -> Result<Vec<u8>> {
         // One request in flight across all client instances in this process.
         let mut last = LAST.try_lock().map_err(|_| Error::Throttled)?;
         reserve(&mut last, Instant::now())?;
@@ -73,13 +80,12 @@ impl Upstox {
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default()
             .to_owned();
-        let bytes = body(
+        body(
             response.status().as_u16(),
             &media_type,
             response.content_length(),
             response,
-        )?;
-        history::decode(&bytes, request, "upstox-https")
+        )
     }
 }
 

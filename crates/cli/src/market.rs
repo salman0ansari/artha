@@ -8,6 +8,18 @@ use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub enum Market {
+    /// Compare exact dated closes against one benchmark; no implied freshness.
+    Compare {
+        #[arg(long)]
+        benchmark: String,
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        through: String,
+        /// One to 256 peer symbols, excluding the benchmark itself.
+        #[arg(required = true, num_args = 1..)]
+        peers: Vec<String>,
+    },
     /// Compare mapped instruments on two observed sessions; no live feed.
     Overview { sectors: PathBuf, as_of: String },
     /// See authorized local macro and institutional observations already published.
@@ -32,6 +44,56 @@ pub enum Market {
 
 pub fn market(command: Market, db_path: Option<PathBuf>, out: &Output) -> Result<()> {
     match command {
+        Market::Compare {
+            benchmark,
+            from,
+            through,
+            peers,
+        } => {
+            let db = open(db_path, out.demo)?;
+            let keys = peers
+                .iter()
+                .cloned()
+                .chain([benchmark.clone()])
+                .collect::<Vec<_>>();
+            let bars = db.endpoint_bars(&keys, &from, &through)?;
+            let report =
+                artha_analytics::compare_period(&bars, &peers, &benchmark, &from, &through)?;
+            out.show(&report, |o| {
+                let pct = |value: Option<f64>| {
+                    value.map_or_else(|| "unavailable".into(), |p| format!("{p:+.2}%"))
+                };
+                writeln!(o, "{from} to {through} · unadjusted closing-price returns")?;
+                writeln!(
+                    o,
+                    "{} · {} · {}",
+                    report.benchmark.instrument,
+                    pct(report.benchmark.return_pct),
+                    report.benchmark.status
+                )?;
+                writeln!(
+                    o,
+                    "{}/{} peers have both exact closes",
+                    report.complete,
+                    report.rows.len()
+                )?;
+                for r in &report.rows {
+                    let rank = r.rank.map_or_else(|| "-".into(), |n| n.to_string());
+                    let excess = r
+                        .excess_return_pp
+                        .map_or_else(|| "unavailable".into(), |n| format!("{n:+.2} pp"));
+                    writeln!(
+                        o,
+                        "{rank:>3} {} · {} · excess {excess} · {}",
+                        r.observation.instrument,
+                        pct(r.observation.return_pct),
+                        r.observation.status
+                    )?;
+                }
+                Ok(())
+            })
+        }
+
         Market::Macro { file, as_of } => {
             ensure!(
                 !out.demo,

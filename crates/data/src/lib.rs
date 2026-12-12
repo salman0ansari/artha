@@ -248,6 +248,45 @@ impl Database {
         stmt.query_and_then([symbol], checked_bar)?.collect()
     }
 
+    /// Read no more than two exact closes per requested instrument from one
+    /// SQLite snapshot. No stale fallback; missing endpoints stay missing.
+    pub fn endpoint_bars(
+        &self,
+        instruments: &[String],
+        from: &str,
+        through: &str,
+    ) -> Result<Vec<Bar>> {
+        validate_date(from)?;
+        validate_date(through)?;
+        ensure!(from < through, "comparison start must precede end");
+        ensure!(
+            (1..=257).contains(&instruments.len()),
+            "expected 1 to 257 instruments"
+        );
+        let mut ids = std::collections::BTreeSet::new();
+        for id in instruments {
+            ensure!(
+                ids.insert(normalize_instrument(id)?),
+                "duplicate instrument"
+            );
+        }
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Deferred)?;
+        let mut bars = Vec::with_capacity(ids.len() * 2);
+        {
+            let mut stmt = tx.prepare(
+                "SELECT instrument,date,open_paise,high_paise,low_paise,close_paise,volume
+                 FROM bars WHERE instrument=?1 AND date IN (?2, ?3) ORDER BY date",
+            )?;
+            for id in ids {
+                for row in stmt.query_and_then(params![id, from, through], checked_bar)? {
+                    bars.push(row?);
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(bars)
+    }
+
     /// At most the last `limit` observations, in ascending trading-date order.
     /// Read the tail of the primary key instead of loading years of history.
     pub fn recent_bars(&self, symbol: &str, limit: usize) -> Result<Vec<Bar>> {

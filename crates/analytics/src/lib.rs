@@ -1,11 +1,13 @@
 //! Offline historical arithmetic. No current quotes, remote calls, portfolio
-//! orders or recommendations. Prices are in paise; returns are percentage points.
+//! orders or recommendations. Prices are in paise. Returns use percent; spreads use percentage points.
 mod backtest;
+mod comparison;
 mod indicators;
 mod query;
 mod screen;
 
 pub use backtest::{Backtest, BacktestConfig, EquityPoint, Side, Trade, backtest};
+pub use comparison::{EndpointStatus, PeerReturn, PeriodComparison, PeriodReturn, compare_period};
 pub use indicators::{Indicators, indicators};
 pub use query::ScreenQuery;
 pub use screen::{ScreenFilter, ScreenRow, screen, screen_query};

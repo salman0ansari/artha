@@ -33,6 +33,35 @@ days. All requested filters must pass. Bounds are inclusive and a missing
 measurement fails the corresponding test. The return filter uses one session.
 `above_sma_20` requires the close to be strictly greater than the unrounded SMA.
 
+## Comparing peers on matching dates
+
+`compare_period` uses the two exact closing dates supplied by the caller.
+Pass 1–256 distinct peer keys and a separate benchmark key. Spellings that
+normalize to the same key are duplicates. Listings on different exchanges
+remain distinct. The function accepts up to 1,000,000 unordered bars and
+checks every supplied row for validity and duplicate instrument/date pairs.
+You can pass just the two endpoint observations per key.
+
+A missing close never falls back to another day. Each row reports `complete`,
+`missing_start`, `missing_end` or `missing_both`. Only complete peers get a
+return and a rank. Tied returns share competition ranks (1, 1, 3), then sort
+by instrument. The reference is outside the ranking. If it lacks either
+close, peer returns remain available but both relative metrics are null.
+
+For a peer rising from ₹100 to ₹108 and a benchmark rising from ₹100 to ₹105:
+
+| Field | Calculation | Result |
+| --- | --- | ---: |
+| `return_pct` | `100 × (108 − 100) / 100` | 8% |
+| `excess_return_pp` | `8 − 5` | 3 percentage points |
+| `relative_return_pct` | `100 × ((108/100) / (105/100) − 1)` | ≈ 2.86% |
+
+Ranking and spread numerators use integer cross-products of paise, before
+floating-point conversion. These are price returns only. No dividends, splits
+or other adjustments are applied. Check price bases, instrument identities
+and historical peer membership yourself. Only the observation dates are
+known; a historical correction may already be present in a supplied bar.
+
 ## Paper backtest
 
 The simulation starts in cash. The defaults are 5- and 20-session SMAs,

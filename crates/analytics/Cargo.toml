@@ -1,0 +1,11 @@
+[package]
+name = "artha-analytics"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Offline indicators, screens and next-open paper simulation"
+
+[dependencies]
+anyhow = "1"
+artha-domain = { path = "../domain" }
+serde = { version = "1", features = ["derive"] }

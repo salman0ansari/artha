@@ -1,0 +1,378 @@
+//! Private, local SQLite workspace. No downloads or automatic demo rows.
+//! All imports commit or roll back as a unit, including source associations.
+mod csv;
+mod demo;
+
+use anyhow::{Context, Result, bail, ensure};
+use artha_domain::{Bar, normalize_instrument, validate_date};
+use directories::BaseDirs;
+use rusqlite::{Connection, OpenFlags, Params, Row, Transaction, TransactionBehavior, params};
+use serde::Serialize;
+use std::{
+    env,
+    fs::{self, OpenOptions},
+    io::Read,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+pub const DEMO_SOURCE: &str = "Synthetic demo";
+pub use csv::CSV_HEADER;
+
+/// Merely resolving the path never writes to disk.
+pub fn default_path() -> Result<PathBuf> {
+    if let Some(path) = env::var_os("ARTHA_DB") {
+        ensure!(!path.is_empty(), "ARTHA_DB is empty");
+        return Ok(PathBuf::from(path));
+    }
+    Ok(BaseDirs::new()
+        .context("no local data directory; set ARTHA_DB")?
+        .data_local_dir()
+        .join("artha")
+        .join("market.sqlite3"))
+}
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize)]
+pub struct ImportReport {
+    pub inserted: usize,
+    pub duplicates: usize,
+}
+
+pub struct Database {
+    db: Connection,
+}
+
+impl Database {
+    /// A real file, never a URI or a silent in-memory fallback. No permissions
+    /// of pre-existing files or directories are changed.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        ensure!(
+            path.file_name().is_some()
+                && path != Path::new(":memory:")
+                && !path.as_os_str().as_encoded_bytes().starts_with(b"file:"),
+            "expected a workspace filename"
+        );
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        let mut dirs = fs::DirBuilder::new();
+        dirs.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+            options.mode(0o600);
+            dirs.mode(0o700);
+        }
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            dirs.create(parent)?;
+        }
+        match options.open(path) {
+            Ok(_) => (),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                let metadata = fs::symlink_metadata(path)?;
+                ensure!(metadata.is_file(), "expected a regular workspace file");
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    ensure!(metadata.nlink() == 1, "workspace must not be hard-linked");
+                }
+            }
+            Err(err) => return Err(err.into()),
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        Self::initialize(Connection::open_with_flags(path, flags)?)
+    }
+
+    pub fn memory() -> Result<Self> {
+        Self::initialize(Connection::open_in_memory()?)
+    }
+
+    fn initialize(mut db: Connection) -> Result<Self> {
+        db.busy_timeout(Duration::from_secs(4))?;
+        db.execute_batch(
+            "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
+        )?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let app: i64 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        match (app, version) {
+            (0, 0) => {
+                let empty: bool =
+                    tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)", [], |r| {
+                        r.get(0)
+                    })?;
+                ensure!(empty, "not an empty or recognized Artha workspace");
+                tx.execute_batch(include_str!("schema.sql"))?;
+            }
+            (0x41525448, 1) => {
+                // A version tag alone is not enough to adopt a partial DB.
+                // Refuse missing tables or columns; never repair in place.
+                let count: i64 = tx.query_row(
+                    "SELECT count(*) FROM pragma_table_list
+                     WHERE schema='main' AND type='table' AND wr=1 AND strict=1
+                     AND name IN ('bars','bar_sources','watchlists','watch_members')",
+                    [],
+                    |r| r.get(0),
+                )?;
+                ensure!(count == 4, "incomplete Artha workspace schema");
+                tx.prepare(
+                    "SELECT b.instrument,b.date,b.open_paise,b.high_paise,b.low_paise,
+                            b.close_paise,b.volume,s.instrument,s.date,s.source,
+                            w.name,m.name,m.instrument
+                     FROM bars b, bar_sources s, watchlists w, watch_members m LIMIT 0",
+                )
+                .context("unexpected Artha workspace columns")?;
+            }
+            (0x41525448, _) => bail!("unsupported Artha workspace schema version"),
+            _ => bail!("not an Artha workspace"),
+        }
+        tx.commit()?;
+        Ok(Self { db })
+    }
+
+    /// Strict CSV; the first row must be CSV_HEADER. Never infers a source.
+    /// Limit: 128 MiB total, 16 KiB per physical line, 1,000,000 data rows.
+    pub fn import_csv(&self, reader: impl Read) -> Result<ImportReport> {
+        self.import(csv::records(reader)?, false)
+    }
+
+    /// For already validated native source adapters. Prices are checked again
+    /// at the storage boundary, including strict instrument normalization.
+    pub fn import_bars(&self, bars: &[Bar], source: &str) -> Result<ImportReport> {
+        self.import(
+            bars.iter().cloned().map(|bar| Ok((bar, source.to_owned()))),
+            false,
+        )
+    }
+
+    pub fn load_demo(&self) -> Result<ImportReport> {
+        self.import(
+            demo::bars()
+                .into_iter()
+                .map(|bar| Ok((bar, DEMO_SOURCE.to_owned()))),
+            true,
+        )
+    }
+
+    fn import(
+        &self,
+        rows: impl IntoIterator<Item = Result<(Bar, String)>>,
+        demo: bool,
+    ) -> Result<ImportReport> {
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
+        // A workspace can never acquire both demo and imported data through this API.
+        let first: Option<String> =
+            tx.query_row("SELECT (SELECT source FROM bar_sources LIMIT 1)", [], |r| {
+                r.get(0)
+            })?;
+        ensure!(
+            first.is_none_or(|s| (s == DEMO_SOURCE) == demo),
+            "use separate workspaces for synthetic and imported data"
+        );
+        let mut report = ImportReport::default();
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO bars(
+                    instrument,date,open_paise,high_paise,low_paise,close_paise,volume
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(instrument,date) DO NOTHING",
+            )?;
+            let mut fetch = tx.prepare(
+                "SELECT instrument,date,open_paise,high_paise,low_paise,close_paise,volume
+                 FROM bars WHERE instrument=?1 AND date=?2",
+            )?;
+            let mut link = tx.prepare(
+                "INSERT INTO bar_sources(instrument,date,source) VALUES(?1,?2,?3)
+                 ON CONFLICT(instrument,date,source) DO NOTHING",
+            )?;
+            for (idx, row) in rows.into_iter().enumerate() {
+                let line = idx + 1;
+                let (bar, source) = row.with_context(|| format!("data row {line}"))?;
+                bar.validate().with_context(|| format!("data row {line}"))?;
+                let source = label(&source, 256)
+                    .with_context(|| format!("invalid source at data row {line}"))?;
+                ensure!(
+                    demo || !source.eq_ignore_ascii_case(DEMO_SOURCE),
+                    "reserved synthetic source at data row {line}"
+                );
+                let key = params![bar.instrument, bar.date];
+                if insert.execute(params![
+                    bar.instrument,
+                    bar.date,
+                    bar.open_paise,
+                    bar.high_paise,
+                    bar.low_paise,
+                    bar.close_paise,
+                    i64::try_from(bar.volume)?
+                ])? == 1
+                {
+                    report.inserted += 1;
+                } else {
+                    ensure!(
+                        fetch.query_row(key, read_bar)? == bar,
+                        "conflicting OHLCV at data row {line}: {} {}",
+                        bar.instrument,
+                        bar.date
+                    );
+                    report.duplicates += 1;
+                }
+                link.execute(params![bar.instrument, bar.date, source])?;
+            }
+        }
+        ensure!(
+            report.inserted + report.duplicates > 0,
+            "no data rows to import"
+        );
+        tx.commit()?;
+        Ok(report)
+    }
+
+    pub fn instruments(&self) -> Result<Vec<String>> {
+        self.strings(
+            "SELECT DISTINCT instrument FROM bars ORDER BY instrument",
+            [],
+        )
+    }
+
+    pub fn bars(&self, symbol: &str) -> Result<Vec<Bar>> {
+        let symbol = normalize_instrument(symbol)?;
+        let mut stmt = self.db.prepare(
+            "SELECT instrument,date,open_paise,high_paise,low_paise,close_paise,volume
+             FROM bars WHERE instrument=?1 ORDER BY date",
+        )?;
+        stmt.query_and_then([symbol], checked_bar)?.collect()
+    }
+
+    /// At most the last `limit` observations, in ascending trading-date order.
+    /// Read the tail of the primary key instead of loading years of history.
+    pub fn recent_bars(&self, symbol: &str, limit: usize) -> Result<Vec<Bar>> {
+        let symbol = normalize_instrument(symbol)?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = self.db.prepare(
+            "SELECT instrument,date,open_paise,high_paise,low_paise,close_paise,volume
+             FROM bars WHERE instrument=?1 ORDER BY date DESC LIMIT ?2",
+        )?;
+        let mut bars = stmt
+            .query_and_then(params![symbol, limit], checked_bar)?
+            .collect::<Result<Vec<_>>>()?;
+        bars.reverse();
+        Ok(bars)
+    }
+
+    /// Visit nonempty histories in instrument order, each oldest first.
+    /// One SQLite snapshot, one ordered scan, at most one history plus one
+    /// lookahead bar buffered. Keep the callback short and read-only.
+    pub fn for_each_history(&self, mut visit: impl FnMut(&[Bar]) -> Result<()>) -> Result<()> {
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Deferred)?;
+        {
+            let mut stmt = tx.prepare(
+                "SELECT instrument,date,open_paise,high_paise,low_paise,close_paise,volume
+                 FROM bars ORDER BY instrument,date",
+            )?;
+            let mut history: Vec<Bar> = Vec::new();
+            for row in stmt.query_and_then([], checked_bar)? {
+                let bar = row?;
+                if history
+                    .last()
+                    .is_some_and(|b| b.instrument != bar.instrument)
+                {
+                    visit(&history)?;
+                    history.clear();
+                }
+                history.push(bar);
+            }
+            if !history.is_empty() {
+                visit(&history)?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn sources(&self, symbol: &str) -> Result<Vec<String>> {
+        self.strings(
+            "SELECT DISTINCT source FROM bar_sources WHERE instrument=?1 ORDER BY source",
+            [normalize_instrument(symbol)?],
+        )
+    }
+
+    pub fn bar_sources(&self, symbol: &str, date: &str) -> Result<Vec<String>> {
+        validate_date(date)?;
+        self.strings(
+            "SELECT source FROM bar_sources WHERE instrument=?1 AND date=?2 ORDER BY source",
+            params![normalize_instrument(symbol)?, date],
+        )
+    }
+
+    pub fn watchlists(&self) -> Result<Vec<String>> {
+        self.strings("SELECT name FROM watchlists ORDER BY name", [])
+    }
+
+    pub fn watchlist(&self, name: &str) -> Result<Vec<String>> {
+        self.strings(
+            "SELECT instrument FROM watch_members WHERE name=?1 ORDER BY instrument",
+            [label(name, 64)?],
+        )
+    }
+
+    pub fn watch_add(&self, name: &str, symbol: &str) -> Result<bool> {
+        let name = label(name, 64)?;
+        let key = normalize_instrument(symbol)?;
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO watchlists(name) VALUES(?1) ON CONFLICT DO NOTHING",
+            [name],
+        )?;
+        let changed = tx.execute(
+            "INSERT INTO watch_members(name,instrument) VALUES(?1,?2)
+            ON CONFLICT DO NOTHING",
+            params![name, key],
+        )?;
+        tx.commit()?;
+        Ok(changed == 1)
+    }
+
+    pub fn watch_remove(&self, name: &str, symbol: &str) -> Result<bool> {
+        let changed = self.db.execute(
+            "DELETE FROM watch_members WHERE name=?1 AND instrument=?2",
+            params![label(name, 64)?, normalize_instrument(symbol)?],
+        )?;
+        Ok(changed == 1)
+    }
+
+    fn strings(&self, sql: &str, args: impl Params) -> Result<Vec<String>> {
+        let mut stmt = self.db.prepare(sql)?;
+        let rows = stmt.query_map(args, |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+fn label(input: &str, limit: usize) -> Result<&str> {
+    let text = input.trim();
+    ensure!(
+        !text.is_empty() && text.len() <= limit && !input.chars().any(char::is_control),
+        "label must be printable and 1–{limit} bytes"
+    );
+    Ok(text)
+}
+
+fn read_bar(row: &Row<'_>) -> rusqlite::Result<Bar> {
+    let volume: i64 = row.get(6)?;
+    Ok(Bar {
+        instrument: row.get(0)?,
+        date: row.get(1)?,
+        open_paise: row.get(2)?,
+        high_paise: row.get(3)?,
+        low_paise: row.get(4)?,
+        close_paise: row.get(5)?,
+        volume: u64::try_from(volume)
+            .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(6, volume))?,
+    })
+}
+
+fn checked_bar(row: &Row<'_>) -> Result<Bar> {
+    let bar = read_bar(row)?;
+    bar.validate()?;
+    Ok(bar)
+}

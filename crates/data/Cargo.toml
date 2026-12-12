@@ -1,0 +1,17 @@
+[package]
+name = "artha-data"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Transactional local Artha daily prices, provenance and watchlists"
+
+[dependencies]
+artha-domain = { path = "../domain" }
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+directories = "6"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"

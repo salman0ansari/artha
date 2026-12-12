@@ -1,0 +1,11 @@
+[package]
+name = "artha-domain"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Exact INR amounts and normalized daily OHLCV records"
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }

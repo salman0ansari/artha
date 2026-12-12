@@ -5,11 +5,13 @@ mod amfi;
 mod history;
 #[cfg(feature = "upstox")]
 mod online;
+mod udiff;
 
 pub use amfi::{Nav, parse_amfi, read_amfi};
 pub use history::{DailyRequest, parse_upstox, read_upstox};
 #[cfg(feature = "upstox")]
 pub use online::Upstox;
+pub use udiff::{EquitySnapshot, parse_nse_udiff, read_nse_udiff};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -25,6 +27,10 @@ pub enum Error {
     Header,
     #[error("invalid or duplicate NAV record at line {0}")]
     Nav(usize),
+    #[error("expected an uncompressed NSE CM UDiFF bhavcopy CSV with the supported header")]
+    UdiffHeader,
+    #[error("invalid UDiFF record at line {0}: {1}")]
+    Udiff(usize, &'static str),
     #[error("source contains no observations")]
     Empty,
     #[error(

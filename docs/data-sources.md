@@ -1,24 +1,44 @@
 # Data sources
 
 Artha’s default source adapters read local files. They do not fetch a feed, scrape
-websites, or refresh data in the background. The project license covers code,
-not market data. Use only inputs you have permission to process. Keep your
+websites, or refresh data in the background. This repository grants no rights to
+a market data feed. Use only inputs you have permission to process. Keep your
 database, exports and credentials private.
 
-## Try both readers offline
+## Try the readers offline
 
-Run these from the repository root. Both files contain invented data and require
-no account. Neither command imports bars. Add `--json` for structured output.
+Run these from the repository root. The files contain invented data and require
+no account. These commands do not import bars. Add `--json` for structured output.
 
 ```sh
-cargo run -p artha -- source amfi crates/sources/tests/fixtures/synthetic-nav.txt
-cargo run -p artha -- source upstox-file crates/sources/tests/fixtures/synthetic-days.json \
+cargo run --locked -p artha -- source nse-udiff crates/sources/tests/fixtures/synthetic-nse-udiff.csv
+cargo run --locked -p artha -- source amfi crates/sources/tests/fixtures/synthetic-nav.txt
+cargo run --locked -p artha -- source upstox-file crates/sources/tests/fixtures/synthetic-days.json \
   NSE:EXAMPLE 'NSE_EQ|INZ000000000' 2024-02-28 2024-02-29
 ```
 
-The NAV report contains two schemes, one with a missing NAV. The second example
-returns two daily bars in date order. The quoted key is a placeholder, not a
+The UDiFF fixture contains two included synthetic EQ bars. The NAV report has
+two schemes, one with a missing NAV. The Upstox response returns two daily bars. The quoted key is a placeholder, not a
 verified listing. Do not use these examples with a real portfolio or online.
+
+## NSE: inspect an authorized local closing-price CSV
+
+`artha source nse-udiff FILE` accepts a supported, already extracted NSE cash-equity
+UDiFF CSV. Use `--import` only for a copy you have permission to process for
+research. Artha does not download, unzip, or serve the file. See the
+[adapter profile](../crates/sources/UDIFF.md) for the fields and deliberately
+narrow supported format.
+
+[NSE's terms](https://www.nseindia.com/static/nse-terms-of-use) restrict automated
+collection and using website observations in simulations. This source is tagged
+research-only. Backtests reject a history containing a tagged bar, and paper-book
+marking withholds its latest tagged close instead of substituting an older one.
+Reimporting an identical row under another source adds provenance; it does not
+remove the research-only tag. For simulations use the synthetic demo or a
+separate workspace with data you are authorized to use for that purpose.
+
+`artha coverage` shows the latest stored session, samples of dated provenance, and
+which watchlist members have no data. It does not imply real-time coverage.
 
 ## AMFI: inspect a local NAV report
 
@@ -75,7 +95,7 @@ provider’s limits; there is no token refresh or order placement.
 ## Provenance
 
 Each batch includes a SHA-256 digest of the exact input bytes. Its source label
-distinguishes `amfi-nav-local`, `upstox-local` and `upstox-https`. Upstox labels
+distinguishes `nse-udiff-local`, `amfi-nav-local`, `upstox-local` and `upstox-https`. Upstox labels
 also record the supplied key, interval and requested dates. A digest detects
 byte changes; it does not authenticate a file, verify its mapping or guarantee
 complete coverage. Tests use synthetic data and never send an authenticated

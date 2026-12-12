@@ -1,0 +1,5 @@
+TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd,SsnId,NewBrdLotQty,Rmks,Rsvd01,Rsvd02,Rsvd03,Rsvd04
+2025-01-02,2025-01-02,CM,NSE,STK,99002,INZ000000002,Z&Z,EQ,,,,,"Zeta, ""Z"" example",20.10,21.000000,19.99,20.60,20.55,20.00,,20.60,,,40,812.00,8,F1,1,,,,,
+2025-01-02,2025-01-02,CM,NSE,STK,99003,INZ000000001,ALPHA,T0,,,,,Synthetic Alternate,91,92,89,89.50,91,90,,89.50,,,12,1084.00,4,F1,1,,,,,
+2025-01-02,2025-01-02,CM,NSE,STK,99004,INZ000000004,UNTRADED,EQ,,,,,Synthetic Untraded,0,0,0,40,0,40,,40,,,0,0,0,F1,1,,,,,
+2025-01-02,2025-01-02,CM,NSE,STK,99001,INZ000000001,ALPHA,EQ,,,,,Synthetic Alpha,100,102.5,99.95,101.250000,101.20,99.90,,101.250000,,,250,25250.00,22,F1,1,,,,,

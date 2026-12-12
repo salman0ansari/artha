@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use artha_data::{Database, SimulationClose};
 use artha_domain::{Bar, format_inr, parse_inr};
 use artha_portfolio::{Action, Book, Ledger};
-use artha_sources::{Batch, DailyRequest, read_amfi, read_upstox};
+use artha_sources::{Batch, DailyRequest, read_amfi, read_nse_udiff, read_upstox};
 use clap::{Args, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
 
@@ -11,6 +11,13 @@ use std::path::{Path, PathBuf};
 pub enum Source {
     /// Inspect an authorized local AMFI NAV download. Does not update price bars.
     Amfi { file: PathBuf },
+    /// Inspect a permitted local NSE cash-equity UDiFF closing-price CSV (already extracted).
+    NseUdiff {
+        file: PathBuf,
+        /// Write authorized research-only rows to the local workspace.
+        #[arg(long)]
+        import: bool,
+    },
     /// Inspect an authorized Upstox daily history JSON response from disk.
     UpstoxFile {
         file: PathBuf,
@@ -85,6 +92,47 @@ pub fn source(command: Source, db: Option<PathBuf>, out: &Output) -> Result<()> 
                     batch.rows.iter().filter(|r| r.nav_inr.is_none()).count()
                 )
             })
+        }
+        Source::NseUdiff { file, import } => {
+            let snapshot = read_nse_udiff(file)?;
+            let report = if import {
+                Some(
+                    Database::open(workspace(db)?)?
+                        .import_bars(&snapshot.batch.rows, &snapshot.batch.source)?,
+                )
+            } else {
+                None
+            };
+            out.show(
+                serde_json::json!({"snapshot": &snapshot, "import": report}),
+                |o| {
+                    writeln!(
+                        o,
+                        "{} · {} closing-price rows · research only",
+                        snapshot.trade_date,
+                        snapshot.batch.rows.len()
+                    )?;
+                    writeln!(
+                        o,
+                        "{} non-EQ and {} untraded rows skipped",
+                        snapshot.skipped_non_eq, snapshot.skipped_untraded
+                    )?;
+                    writeln!(o, "Source: {}", snapshot.batch.source)?;
+                    if let Some(report) = report {
+                        writeln!(
+                            o,
+                            "{} inserted, {} already present",
+                            report.inserted, report.duplicates
+                        )?;
+                    } else {
+                        writeln!(
+                            o,
+                            "Inspected only. Use --import for authorized research data."
+                        )?;
+                    }
+                    Ok(())
+                },
+            )
         }
         Source::UpstoxFile { file, request } => {
             let batch = read_upstox(file, &request.request()?)?;

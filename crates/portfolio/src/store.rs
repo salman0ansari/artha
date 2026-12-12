@@ -43,35 +43,41 @@ impl Ledger {
     /// privately and published without replacement. Never adopt existing
     /// empty files, unrecognized databases or other ledger versions.
     pub fn open_for(workspace: impl AsRef<Path>) -> Result<Self> {
-        let workspace = workspace.as_ref();
-        let path = ledger_path(workspace)?;
-        if let Some(meta) = metadata(workspace)? {
-            ensure!(meta.is_file(), "expected a regular workspace file");
-        }
+        let path = checked_path(workspace.as_ref())?;
         if metadata(&path)?.is_none() {
             create_new(&path)?;
         }
-        let meta = fs::symlink_metadata(&path)?;
-        ensure!(meta.is_file(), "expected a regular ledger file");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            ensure!(
-                meta.mode() & 0o077 == 0 && meta.nlink() == 1,
-                "ledger must be private and not hard-linked"
-            );
-        }
-        let db = open_existing(&path)?;
-        let app: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
-        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(app == 0x41524C47, "not an Artha ledger");
-        ensure!(version == 1, "unsupported Artha ledger version");
+        check_private(&fs::symlink_metadata(&path)?)?;
+        let db = open_existing(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        check_identity(&db)?;
         Ok(Self { db })
+    }
+
+    /// Inspect an existing journal without creating the workspace, directory,
+    /// ledger or any initial entries. Missing is distinct from an invalid file.
+    /// The connection itself is read-only, not just the caller's UI.
+    pub fn existing_for(workspace: impl AsRef<Path>) -> Result<Option<Self>> {
+        let path = checked_path(workspace.as_ref())?;
+        let Some(meta) = metadata(&path)? else {
+            return Ok(None);
+        };
+        check_private(&meta)?;
+        let db = open_existing(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        ensure!(
+            db.is_readonly(rusqlite::MAIN_DB)?,
+            "expected a read-only ledger"
+        );
+        check_identity(&db)?;
+        Ok(Some(Self { db }))
     }
 
     /// Append one event. The write lock is taken *before* computing
     /// available cash, shares and sequence, including across CLI processes.
     pub fn post(&self, book: Book, date: &str, mut action: Action) -> Result<Entry> {
+        ensure!(
+            !self.db.is_readonly(rusqlite::MAIN_DB)?,
+            "ledger is read-only"
+        );
         if let Action::Buy { instrument, .. } | Action::Sell { instrument, .. } = &mut action {
             *instrument = normalize_instrument(instrument)?;
         }
@@ -199,14 +205,66 @@ fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
     }
 }
 
-fn open_existing(path: &Path) -> Result<Connection> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
-        | OpenFlags::SQLITE_OPEN_NO_MUTEX
-        | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+fn checked_path(workspace: &Path) -> Result<PathBuf> {
+    let path = ledger_path(workspace)?;
+    if let Some(meta) = metadata(workspace)? {
+        ensure!(meta.is_file(), "expected a regular workspace file");
+    }
+    Ok(path)
+}
+
+fn check_private(meta: &fs::Metadata) -> Result<()> {
+    ensure!(meta.is_file(), "expected a regular ledger file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(
+            meta.mode() & 0o077 == 0 && meta.nlink() == 1,
+            "ledger must be private and not hard-linked"
+        );
+    }
+    Ok(())
+}
+
+fn open_existing(path: &Path, access: OpenFlags) -> Result<Connection> {
+    let flags = access | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let db = Connection::open_with_flags(path, flags)?;
     db.busy_timeout(Duration::from_secs(4))?;
-    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL;")?;
+    db.execute_batch("PRAGMA trusted_schema=OFF;")?;
+    if access == OpenFlags::SQLITE_OPEN_READ_ONLY {
+        db.execute_batch("PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")?;
+    } else {
+        db.execute_batch("PRAGMA synchronous=FULL;")?;
+    }
     Ok(db)
+}
+
+fn check_identity(db: &Connection) -> Result<()> {
+    let app: i64 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    ensure!(app == 0x41524C47, "not an Artha ledger");
+    ensure!(version == 1, "unsupported Artha ledger version");
+
+    // This format has one strict table and three immutability triggers.
+    // Check their definitions too: a copied application ID alone is not enough.
+    // SQLite retains their CREATE statements without the trailing semicolon.
+    const INVALID: &str = "unexpected Artha ledger schema";
+    let schema = include_str!("schema.sql").replace("\r\n", "\n");
+    let mut stmt = db.prepare(
+        "SELECT name,sql FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name",
+    )?;
+    let mut rows = stmt.query([])?;
+    for expected in ["append_only", "entries", "no_delete", "no_update"] {
+        let row = rows.next()?.context(INVALID)?;
+        let name: String = row.get(0)?;
+        let sql: String = row.get(1)?;
+        ensure!(
+            name == expected && schema.contains(&(sql.replace("\r\n", "\n") + ";")),
+            INVALID
+        );
+    }
+    ensure!(rows.next()?.is_none(), INVALID);
+    Ok(())
 }
 
 fn initialize(db: &mut Connection) -> Result<()> {
@@ -242,7 +300,7 @@ fn create_new(path: &Path) -> Result<()> {
     // NamedTempFile defaults to 0600 on Unix. Initialize and close all SQLite
     // handles before publishing; another concurrent creator may win the race.
     let file = tempfile::NamedTempFile::new_in(dir)?;
-    let mut db = open_existing(file.path())?;
+    let mut db = open_existing(file.path(), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     initialize(&mut db)?;
     db.close().map_err(|(_, e)| e)?;
     match file.persist_noclobber(path) {

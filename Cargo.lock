@@ -248,6 +248,7 @@ dependencies = [
  "futures-channel",
  "gpui",
  "libc",
+ "serde_json",
  "tempfile",
 ]
 

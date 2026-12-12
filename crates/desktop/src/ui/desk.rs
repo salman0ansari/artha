@@ -5,6 +5,7 @@ mod charting;
 mod company;
 mod crypto;
 mod inspector;
+mod lab;
 mod launcher;
 mod monitor;
 

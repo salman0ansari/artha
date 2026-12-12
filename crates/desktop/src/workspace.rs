@@ -12,6 +12,7 @@ use gpui::{Context, KeyDownEvent};
 use std::{path::PathBuf, sync::Arc};
 
 pub enum Pane {
+    Lab(Box<crate::lab::Lab>),
     #[cfg(feature = "upstox")]
     Quotes(crate::quotes::QuoteView),
     Ledger(BookView),
@@ -82,7 +83,7 @@ impl ReportView {
 impl Desk {
     // A single in-flight operation on the existing worker. The controller
     // blocks pane/selection changes until the result or failure is delivered.
-    fn request<T: Send + 'static>(
+    pub(crate) fn request<T: Send + 'static>(
         &mut self,
         job: impl FnOnce(oneshot::Sender<Result<T>>) -> Job,
         apply: impl FnOnce(&mut Pane, T) + 'static,
@@ -263,6 +264,15 @@ impl Desk {
         let key = &e.keystroke;
         let cmd = key.modifiers.control || key.modifiers.platform;
         let k = key.key.as_str();
+        if !cmd
+            && k == "escape"
+            && let Some(Pane::Lab(view)) = &mut self.pane
+            && (view.path.take().is_some() || view.editing.take().is_some())
+        {
+            self.error = None;
+            cx.notify();
+            return;
+        }
         if !cmd && k == "escape" {
             if self.error.take().is_some() {
                 cx.notify();
@@ -274,6 +284,7 @@ impl Desk {
         match &mut self.pane {
             #[cfg(feature = "upstox")]
             Some(Pane::Quotes(_)) => self.quote_key(e, cx),
+            Some(Pane::Lab(_)) => self.lab_key(e, cx),
             Some(Pane::Ledger(view)) => match (cmd, k) {
                 (false, "enter") => self.action(Action::ReadBook, cx),
                 (false, "tab") => {

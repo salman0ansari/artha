@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "equity-replay",
+  "name": "Synthetic equity replay",
+  "strategies": [
+    {
+      "id": "macd-costs",
+      "label": "MACD with partial allocation and round-trip costs",
+      "strategy": { "type": "macd", "fast": 12, "slow": 26, "signal": 9 },
+      "config": {
+        "initial_cash_paise": 2500000,
+        "allocation_bps": 7500,
+        "fee_bps": 10,
+        "slippage_bps": 5
+      }
+    },
+    {
+      "id": "channel",
+      "label": "Donchian channel breakout",
+      "strategy": { "type": "donchian", "entry": 12, "exit": 6 },
+      "config": {
+        "initial_cash_paise": 2500000,
+        "allocation_bps": 7500,
+        "fee_bps": 10,
+        "slippage_bps": 5
+      }
+    },
+    {
+      "id": "momentum",
+      "label": "Ten-session momentum with a 1% threshold",
+      "strategy": { "type": "momentum", "period": 10, "threshold_bps": 100 },
+      "config": {
+        "initial_cash_paise": 2500000,
+        "allocation_bps": 7500,
+        "fee_bps": 10,
+        "slippage_bps": 5
+      }
+    },
+    {
+      "id": "relative-strength",
+      "label": "Relative strength range reversion",
+      "strategy": { "type": "rsi", "period": 8, "oversold": 35, "overbought": 70 },
+      "config": {
+        "initial_cash_paise": 2500000,
+        "allocation_bps": 7500,
+        "fee_bps": 10,
+        "slippage_bps": 5
+      }
+    },
+    {
+      "id": "hold",
+      "label": "Buy and hold with the same costs",
+      "strategy": { "type": "buy_and_hold" },
+      "config": {
+        "initial_cash_paise": 2500000,
+        "allocation_bps": 7500,
+        "fee_bps": 10,
+        "slippage_bps": 5
+      }
+    }
+  ]
+}

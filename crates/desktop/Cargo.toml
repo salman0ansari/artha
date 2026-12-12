@@ -13,6 +13,7 @@ upstox = ["dep:artha-sources"]
 artha-sources = { path = "../sources", features = ["upstox"], optional = true }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 anyhow = "1"
+serde_json = "1"
 artha-domain = { path = "../domain" }
 artha-data = { path = "../data" }
 artha-crypto = { path = "../crypto" }

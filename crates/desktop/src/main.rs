@@ -2,6 +2,7 @@
 mod chart;
 mod desk;
 mod evidence;
+mod lab;
 mod presets;
 #[cfg(feature = "upstox")]
 mod quotes;
@@ -47,6 +48,7 @@ struct Desk {
 
 #[derive(Clone, Copy)]
 enum Action {
+    Lab(lab::Command),
     Crypto(desk::crypto::Command),
     Board(desk::board::Command),
     Company(desk::company::Command),
@@ -238,7 +240,21 @@ impl Desk {
     }
 
     fn dropped(&mut self, paths: &ExternalPaths, _: &mut Window, cx: &mut Context<Self>) {
-        if self.loading || self.picking || self.pane.is_some() || self.controls.palette.is_some() {
+        if self.loading || self.picking || self.controls.palette.is_some() {
+            return;
+        }
+        if matches!(self.pane, Some(Pane::Lab(_))) {
+            if self.view.demo {
+                self.error = Some("Switch to local data to load your own recipe bundle.".into());
+            } else if let [path] = paths.paths() {
+                self.read_recipes(lab::Source::Local(path.clone()), cx);
+            } else {
+                self.error = Some("Drop one JSON file at a time.".into());
+            }
+            cx.notify();
+            return;
+        }
+        if self.pane.is_some() {
             return;
         }
         if self.view.demo {
@@ -259,6 +275,7 @@ impl Desk {
             return;
         }
         match a {
+            Action::Lab(command) => self.lab_command(command, cx),
             Action::Crypto(command) => self.crypto_command(command, cx),
             Action::Board(command) => self.board_command(command, cx),
             Action::Company(command) => self.company_command(command, cx),
@@ -292,6 +309,7 @@ impl Desk {
                 }
             }
             Action::Export => self.export_report(cx),
+            Action::Open if matches!(self.pane, Some(Pane::Lab(_))) => self.open_recipes(cx),
             Action::Open if self.pane.is_some() => self.pick_report(cx),
             Action::Inspect(at) if self.pane.is_some() => {
                 if let Some(Pane::Ledger(view)) = &mut self.pane {
@@ -301,6 +319,7 @@ impl Desk {
             Action::Refresh if self.pane.is_some() => match &self.pane {
                 #[cfg(feature = "upstox")]
                 Some(Pane::Quotes(_)) => self.fetch_quotes(cx),
+                Some(Pane::Lab(_)) => self.run_lab(cx),
                 Some(Pane::Ledger(v)) if v.requested => self.read_book(cx),
                 Some(Pane::Report(v)) => self.report_at(v.index, cx),
                 _ => return,
@@ -459,6 +478,7 @@ impl Desk {
             (true, "e") => Some(Action::Report),
             (true, "o") => Some(Action::Open),
             (true, "r") => Some(Action::Refresh),
+            (true, "l") => Some(Action::Lab(lab::Command::Open)),
             (true, "0") => Some(Action::Panel(Some(Panel::Crypto))),
             (true, "1") => Some(Action::Panel(None)),
             (true, "2") => Some(Action::Panel(Some(Panel::Movers))),

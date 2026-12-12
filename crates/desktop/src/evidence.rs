@@ -2,7 +2,7 @@
 //! data paths. Only a single dated chart row can enter a report.
 use anyhow::{Context, Result, ensure};
 use artha_analytics::Indicators;
-use artha_data::{DEMO_SOURCE, Database};
+use artha_data::{DEMO_SOURCE, Database, SimulationClose};
 use artha_domain::{Bar, format_inr};
 use artha_portfolio::{Book, Ledger, Position, Snapshot, Valuation};
 use artha_report::{Metric, Report, Section, Source};
@@ -16,6 +16,7 @@ pub struct Summary {
     pub marks: Valuation,
     pub missing: usize,
     pub stale: usize,
+    pub withheld: usize,
 }
 
 impl Summary {
@@ -29,15 +30,25 @@ impl Summary {
             example(book)
         };
         let mut closes = Vec::with_capacity(snapshot.positions.len());
+        let mut withheld = 0;
         for p in &snapshot.positions {
-            closes.extend(db.recent_bars(&p.instrument, 1)?);
+            if book == Book::Paper {
+                match db.simulation_close(&p.instrument)? {
+                    SimulationClose::Missing => (),
+                    SimulationClose::Withheld => withheld += 1,
+                    SimulationClose::Price(bar) => closes.push(bar),
+                }
+            } else {
+                closes.extend(db.recent_bars(&p.instrument, 1)?);
+            }
         }
         let marks = snapshot.mark(&closes)?;
         let missing = marks
             .positions
             .iter()
             .filter(|p| p.close_date.is_none())
-            .count();
+            .count()
+            .saturating_sub(withheld);
         let stale = marks
             .positions
             .iter()
@@ -51,6 +62,7 @@ impl Summary {
             marks,
             missing,
             stale,
+            withheld,
         }))
     }
 }

@@ -1,6 +1,6 @@
 use crate::{Output, workspace};
 use anyhow::{Result, ensure};
-use artha_data::Database;
+use artha_data::{Database, SimulationClose};
 use artha_domain::{Bar, format_inr, parse_inr};
 use artha_portfolio::{Action, Book, Ledger};
 use artha_sources::{Batch, DailyRequest, read_amfi, read_upstox};
@@ -243,13 +243,32 @@ pub fn ledger(
                 None
             };
             let mut recent = Vec::new();
+            let mut withheld = Vec::new();
             if let Some(market) = market {
                 for p in &s.positions {
-                    recent.extend(market.recent_bars(&p.instrument, 1)?);
+                    if book == Book::Paper {
+                        match market.simulation_close(&p.instrument)? {
+                            SimulationClose::Missing => (),
+                            SimulationClose::Withheld => withheld.push(p.instrument.clone()),
+                            SimulationClose::Price(bar) => recent.push(bar),
+                        }
+                    } else {
+                        recent.extend(market.recent_bars(&p.instrument, 1)?);
+                    }
                 }
             }
+            #[derive(serde::Serialize)]
+            struct MarkReport<'a> {
+                #[serde(flatten)]
+                valuation: &'a artha_portfolio::Valuation,
+                withheld_from_simulation: &'a [String],
+            }
             let marks = s.mark(&recent)?;
-            output.show(&marks, |o| {
+            let report = MarkReport {
+                valuation: &marks,
+                withheld_from_simulation: &withheld,
+            };
+            output.show(report, |o| {
                 writeln!(
                     o,
                     "{} book · equity {} INR · total P&L {} INR",
@@ -257,6 +276,9 @@ pub fn ledger(
                     money(marks.equity_paise),
                     money(marks.total_pnl_paise)
                 )?;
+                for instrument in &withheld {
+                    writeln!(o, "{instrument}: latest close withheld from simulation")?;
+                }
                 for p in &marks.positions {
                     writeln!(
                         o,

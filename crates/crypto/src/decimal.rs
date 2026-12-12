@@ -10,6 +10,10 @@ pub struct Decimal(u128);
 impl Decimal {
     pub const SCALE: u128 = 100_000_000;
 
+    pub(crate) const fn from_atoms(atoms: u128) -> Self {
+        Self(atoms)
+    }
+
     pub fn atoms(self) -> u128 {
         self.0
     }

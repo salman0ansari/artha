@@ -7,6 +7,7 @@ description = "Offline venue-scoped crypto spot candles with exact price and vol
 
 [dependencies]
 anyhow = "1"
+artha-analytics = { path = "../analytics" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 

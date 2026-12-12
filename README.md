@@ -1,9 +1,76 @@
-<p align="center">अर्थ</p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/artha-dark.svg">
+    <img alt="अर्थ · Artha | Indian market research" src="assets/brand/artha-light.svg" width="780">
+  </picture>
+</p>
+
 <h1 align="center">Artha</h1>
-<p align="center">A local-first financial research terminal for India.</p>
 
-Artha is a Rust and GPUI desktop terminal for examining Indian-market data, with a working CLI and a local workspace. The project is being built so the core runs without a subscription, a hosted database, or a mandatory paid API.
+<p align="center"><strong>A local-first financial terminal for Indian markets.</strong><br>
+Research by instrument, see where each price came from, and keep your workspace on your machine.</p>
 
-The repository is in active development. Local imports and synthetic fixtures do not imply live market coverage. Data providers and their data keep their own access terms and rights.
+<p align="center">
+  <a href="https://github.com/salman0ansari/artha/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/salman0ansari/artha/ci.yml?branch=main&amp;label=CI&amp;color=9b552d"></a>
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-3c2c21">
+  <img alt="Data stays local" src="https://img.shields.io/badge/workspace-local-806440">
+</p>
 
-Development uses [Conventional Commits](https://www.conventionalcommits.org/) and tested milestone pull requests.
+<p align="center">
+  <a href="#quick-start">Quick start</a> · <a href="#your-data">Your data</a> · <a href="#what-works">What works</a> · <a href="#road-to-v1">Road to v1</a>
+</p>
+
+## Quick start
+
+The demo uses invented prices. It opens in memory and does not create a SQLite file, ask for credentials, or contact a price feed.
+
+```bash
+cargo run --locked -- --demo quote NSE:ALPHA
+cargo run --locked -- --demo indicators NSE:ALPHA
+cargo run --locked -- --demo screen --min-rsi 30 --above-sma-20
+cargo run --locked -- --demo backtest NSE:ALPHA --fast 5 --slow 20 --fee-bps 10
+```
+
+On Linux with the desktop build dependencies installed, open the same synthetic market in GPUI:
+
+```bash
+sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev
+cargo run --locked -p artha-desktop -- --demo
+```
+
+## Your data
+
+Ordinary mode reads your local workspace, not a live market feed. Use `artha path`, `--db prices.sqlite3`, or `ARTHA_DB` to locate or select it. Use an authorized data export and keep market data and credentials out of the repository.
+
+```csv
+instrument,date,open,high,low,close,volume,source
+NSE:ALPHA,2025-01-02,102.24,105.00,101.50,104.32,25000,My local example
+```
+
+```bash
+cargo run --locked -- --db prices.sqlite3 import prices.csv
+cargo run --locked -- --db prices.sqlite3 watch add focus NSE:ALPHA
+cargo run --locked -- --db prices.sqlite3 --json quote NSE:ALPHA
+```
+
+Dates are ISO calendar dates. Import prices are decimal INR; stored and machine-readable price fields ending in `_paise` are integers. Exact duplicate bars are safe to re-import. Contradictory rows abort the batch. A displayed price is dated history, never a statement about what you can trade at now.
+
+## What works
+
+| Desk | Coverage |
+| --- | --- |
+| Market | Local NSE/BSE daily OHLCV, source labels, watchlists and historical desktop charts |
+| Analytics | Session returns, SMA, EMA, RSI, MACD, and latest-session screens |
+| Simulation | Moving-average backtests filled at the next observed open, with configurable simulated costs |
+| Offline workflow | SQLite workspace, CSV import, JSON CLI output and explicitly synthetic demo |
+
+Simulation is for research. It does not send orders, estimate execution quality, or make recommendations.
+
+## Road to v1
+
+1. **Local market desk**: import, browse, chart, watch, screen and backtest historical data.
+2. **Research and ledger**: additional licensed-source imports, point-in-time fundamentals and calendar, portfolio tracking and a separate paper ledger.
+3. **Market research panels**: sector/market breadth, derivatives and macro imports, local reports, saved workspaces and faster navigation.
+4. **Release candidate**: reproducible installers, data and schema compatibility, accessibility, performance, and platform checks. No v1 is declared until those are done.
+
+Development: `cargo fmt --all -- --check`; `cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources`. Use Conventional Commits and a milestone PR to `main`.

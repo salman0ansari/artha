@@ -1,0 +1,9 @@
+/target/
+**/target/
+**/Cargo.lock
+!/Cargo.lock
+*.sqlite3
+*.sqlite3-*
+.env
+.env.*
+.DS_Store

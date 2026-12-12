@@ -62,9 +62,26 @@ See [local workspace and CSV rules](docs/local-workspace.md) for details. Dates 
 | Market | Local NSE/BSE daily OHLCV, source labels, watchlists and historical desktop charts |
 | Analytics | Session returns, SMA, EMA, RSI, MACD, and latest-session screens |
 | Simulation | Moving-average backtests filled at the next observed open, with configurable simulated costs |
+| Research | Local AMFI/Upstox file inspection, point-in-time filings and event calendar |
+| Ledger | Independent manual portfolio and paper books with dated close marks |
 | Offline workflow | SQLite workspace, CSV import, JSON CLI output and explicitly synthetic demo |
 
+Use the [source guide](docs/data-sources.md) for permitted local imports and [screen expressions](crates/analytics/QUERY.md) to build a custom filter. The [research fixtures](crates/research/README.md) show the filings and calendar format.
+
 Simulation is for research. It does not send orders, estimate execution quality, or make recommendations.
+
+### Research and paper ledger
+
+```bash
+cargo run --locked -- --demo screen --query 'close > sma20 AND rsi14 <= 95'
+cargo run --locked -- fundamentals crates/research/fixtures/fundamentals.csv NSE:ALPHA 2025-08-15
+cargo run --locked -- calendar crates/research/fixtures/calendar.csv 2025-08-15 2025-09-30
+cargo run --locked -- --db practice.sqlite3 ledger --book paper deposit 2025-05-08 10000
+cargo run --locked -- --db practice.sqlite3 ledger --book paper buy 2025-05-09 NSE:ALPHA 2 200.00 --fees 1.50
+cargo run --locked -- --db practice.sqlite3 ledger --book paper show
+```
+
+Ledger commands only record what you enter. They never place or route orders, and the local sidecar is not encrypted. FIFO cost is exact paise and supports whole shares. Marks use the most recent available dated close, not a live valuation. If marks are unavailable, Artha shows missing totals rather than filling them with zero.
 
 ## Road to v1
 
@@ -73,4 +90,4 @@ Simulation is for research. It does not send orders, estimate execution quality,
 3. **Market research panels**: sector/market breadth, derivatives and macro imports, local reports, saved workspaces and faster navigation.
 4. **Release candidate**: reproducible installers, data and schema compatibility, accessibility, performance, and platform checks. No v1 is declared until those are done.
 
-Development: `cargo fmt --all -- --check`; `cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics`. Use Conventional Commits and a milestone PR to `main`.
+Development: `cargo fmt --all -- --check`; `cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio --all-features`. Use Conventional Commits and a milestone PR to `main`.

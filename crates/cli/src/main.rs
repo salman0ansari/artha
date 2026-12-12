@@ -1,5 +1,9 @@
+mod research;
+
 use anyhow::{Context, Result, bail};
-use artha_analytics::{BacktestConfig, ScreenFilter, backtest, indicators, screen};
+use artha_analytics::{
+    BacktestConfig, ScreenFilter, ScreenQuery, backtest, indicators, screen_query,
+};
 use artha_data::{Database, default_path};
 use artha_domain::{Bar, format_inr, parse_inr};
 use clap::{Args, Parser, Subcommand};
@@ -51,6 +55,30 @@ enum Command {
     Indicators { instrument: String },
     /// Filter each instrument using its latest observed session.
     Screen(ScreenArgs),
+    /// Inspect and import authorized market data sources.
+    Source {
+        #[command(subcommand)]
+        command: research::Source,
+    },
+    /// Show company filings known on an explicit ISO cutoff date.
+    Fundamentals {
+        file: PathBuf,
+        instrument: String,
+        as_of: String,
+    },
+    /// Show locally supplied future events known on a cutoff date.
+    Calendar {
+        file: PathBuf,
+        as_of: String,
+        through: String,
+    },
+    /// Track manually recorded portfolio fills or a separate paper account.
+    Ledger {
+        #[arg(long, value_enum, default_value = "portfolio")]
+        book: research::LedgerBook,
+        #[command(subcommand)]
+        command: research::LedgerCommand,
+    },
     /// Run a long-only moving-average simulation. Does not send orders.
     Backtest {
         instrument: String,
@@ -70,6 +98,9 @@ enum Command {
 
 #[derive(Args)]
 struct ScreenArgs {
+    /// AND conditions, e.g. "close > sma20 AND rsi14 <= 65".
+    #[arg(long)]
+    query: Option<String>,
     #[arg(long)]
     min_volume: Option<u64>,
     #[arg(long, allow_negative_numbers = true)]
@@ -159,23 +190,41 @@ fn print_bar(out: &mut dyn Write, bar: &Bar) -> io::Result<()> {
     )
 }
 
+fn workspace(path: Option<PathBuf>) -> Result<PathBuf> {
+    path.map_or_else(default_path, Ok)
+}
+
 fn run(cli: Cli) -> Result<()> {
     let output = Output {
         json: cli.json,
         demo: cli.demo,
     };
-    if matches!(&cli.command, Command::Path) {
-        anyhow::ensure!(!cli.demo, "the in-memory demo has no workspace path");
-        let path = match cli.db {
-            Some(path) => path,
-            None => default_path()?,
-        };
-        return output.show(path.display().to_string(), |o| {
-            writeln!(o, "{}", path.display())
-        });
-    }
+    let command = match cli.command {
+        Command::Path => {
+            anyhow::ensure!(!cli.demo, "the in-memory demo has no workspace path");
+            let path = workspace(cli.db)?;
+            return output.show(path.display().to_string(), |o| {
+                writeln!(o, "{}", path.display())
+            });
+        }
+        Command::Source { command } => return research::source(command, cli.db, &output),
+        Command::Fundamentals {
+            file,
+            instrument,
+            as_of,
+        } => return research::fundamentals(&file, &instrument, &as_of, &output),
+        Command::Calendar {
+            file,
+            as_of,
+            through,
+        } => return research::calendar(&file, &as_of, &through, &output),
+        Command::Ledger { book, command } => {
+            return research::ledger(command, book, cli.db, &output);
+        }
+        command => command,
+    };
     let is_mutation = matches!(
-        &cli.command,
+        &command,
         Command::Import { .. }
             | Command::Watch {
                 command: Watch::Add { .. } | Watch::Remove { .. }
@@ -189,14 +238,15 @@ fn run(cli: Cli) -> Result<()> {
         db.load_demo()?;
         db
     } else {
-        let path = match cli.db {
-            Some(path) => path,
-            None => default_path()?,
-        };
+        let path = workspace(cli.db)?;
         Database::open(path).context("could not open the local market workspace")?
     };
-    match cli.command {
-        Command::Path => unreachable!("handled before opening the workspace"),
+    match command {
+        Command::Path
+        | Command::Source { .. }
+        | Command::Fundamentals { .. }
+        | Command::Calendar { .. }
+        | Command::Ledger { .. } => unreachable!("handled before opening the workspace"),
         Command::Import { file } => {
             let report = db.import_csv(
                 File::open(&file).with_context(|| format!("open {}", file.display()))?,
@@ -309,9 +359,16 @@ fn run(cli: Cli) -> Result<()> {
                 max_rsi: args.max_rsi,
                 above_sma_20: args.above_sma_20,
             };
-            let mut rows = screen(&[], &filter)?;
+            let query = args
+                .query
+                .as_deref()
+                .map(ScreenQuery::parse)
+                .transpose()?
+                .unwrap_or_default();
+            filter.validate()?;
+            let mut rows = Vec::new();
             db.for_each_history(|history| {
-                rows.extend(screen(history, &filter)?);
+                rows.extend(screen_query(history, &filter, &query)?);
                 Ok(())
             })?;
             output.show(&rows, |o| {

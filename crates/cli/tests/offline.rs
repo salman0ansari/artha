@@ -79,3 +79,83 @@ fn local_paper_simulation_never_requires_credentials() {
     assert!(report["data"]["ending_equity_paise"].is_i64());
     assert!(!path.exists());
 }
+
+#[test]
+fn local_research_has_an_explicit_cutoff_and_does_not_open_the_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("uncreated.sqlite3");
+    let filings =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../research/fixtures/fundamentals.csv");
+    let report = json(artha(
+        &db,
+        &[
+            "--json",
+            "fundamentals",
+            filings.to_str().unwrap(),
+            "NSE:ALPHA",
+            "2025-08-15",
+        ],
+    ));
+    assert_eq!(report["data"].as_array().unwrap().len(), 2);
+    let nav =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../sources/tests/fixtures/synthetic-nav.txt");
+    let nav = json(artha(
+        &db,
+        &["--json", "source", "amfi", nav.to_str().unwrap()],
+    ));
+    assert!(!nav["data"]["rows"].as_array().unwrap().is_empty());
+    assert!(!db.exists());
+}
+
+#[test]
+fn manual_paper_book_is_distinct_and_missing_prices_stay_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("workspace.sqlite3");
+    let mut args = vec!["--json", "ledger", "--book", "paper"];
+    args.extend(["deposit", "2025-05-08", "1000"]);
+    let response = json(artha(&db, &args));
+    assert_eq!(response["data"]["book"], "paper");
+    ok(artha(
+        &db,
+        &[
+            "ledger",
+            "--book",
+            "paper",
+            "buy",
+            "2025-05-09",
+            "NSE:ALPHA",
+            "2",
+            "200",
+            "--fees",
+            "1.50",
+        ],
+    ));
+    let actual = json(artha(&db, &["--json", "ledger", "show"]));
+    assert_eq!(actual["data"]["cash_paise"], 0);
+    let marks = json(artha(&db, &["--json", "ledger", "--book", "paper", "mark"]));
+    assert!(marks["data"]["equity_paise"].is_null());
+    assert_eq!(marks["data"]["positions"][0]["quantity"], 2);
+    assert!(!db.exists());
+}
+
+#[test]
+fn bounded_screen_query_validates_even_an_empty_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("prices.sqlite3");
+    assert!(
+        !artha(&db, &["screen", "--query", "script()"])
+            .status
+            .success()
+    );
+    let report = json(artha(
+        &db,
+        &[
+            "--demo",
+            "--json",
+            "screen",
+            "--query",
+            "close > sma20 AND rsi14 <= 95",
+        ],
+    ));
+    assert!(report["data"].as_array().is_some());
+}

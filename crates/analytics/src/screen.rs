@@ -1,4 +1,4 @@
-use crate::{Indicators, indicators::rows};
+use crate::{Indicators, ScreenQuery, indicators::rows};
 use anyhow::{Result, ensure};
 use artha_domain::Bar;
 use serde::Serialize;
@@ -24,7 +24,8 @@ pub struct ScreenRow {
 }
 
 impl ScreenFilter {
-    fn validate(&self) -> Result<()> {
+    /// Check all bounds before starting a scan, even if there are no instruments.
+    pub fn validate(&self) -> Result<()> {
         for (lo, hi) in [
             (self.min_return_pct, self.max_return_pct),
             (self.min_rsi, self.max_rsi),
@@ -62,9 +63,28 @@ impl ScreenFilter {
     }
 }
 
+pub(super) fn close_sum(group: &[&Bar], period: usize) -> Option<i128> {
+    let start = group.len().checked_sub(period)?;
+    Some(
+        group[start..]
+            .iter()
+            .map(|b| i128::from(b.close_paise))
+            .sum(),
+    )
+}
+
 /// Group unordered local bars by instrument. Each instrument's own last known
 /// date is retained, not silently carried forward to a common market date.
 pub fn screen(bars: &[Bar], filter: &ScreenFilter) -> Result<Vec<ScreenRow>> {
+    screen_query(bars, filter, &ScreenQuery::default())
+}
+
+/// Like [`screen`], but all comparisons in `query` must pass as well.
+pub fn screen_query(
+    bars: &[Bar],
+    filter: &ScreenFilter,
+    query: &ScreenQuery,
+) -> Result<Vec<ScreenRow>> {
     filter.validate()?;
     let mut groups: BTreeMap<&str, Vec<&Bar>> = BTreeMap::new();
     for bar in bars {
@@ -81,21 +101,14 @@ pub fn screen(bars: &[Bar], filter: &ScreenFilter) -> Result<Vec<ScreenRow>> {
         let Some(last) = group.last() else { continue };
         // Compare in integer paise even if the displayed SMA is rounded.
         if filter.above_sma_20
-            && (group.len() < 20
-                || i128::from(last.close_paise) * 20
-                    <= group
-                        .iter()
-                        .rev()
-                        .take(20)
-                        .map(|b| i128::from(b.close_paise))
-                        .sum::<i128>())
+            && close_sum(&group, 20).is_none_or(|total| i128::from(last.close_paise) * 20 <= total)
         {
             continue;
         }
         let Some(latest) = rows(group.iter().copied()).last() else {
             continue;
         };
-        if filter.matches(&latest, last.volume) {
+        if filter.matches(&latest, last.volume) && query.matches(&group, &latest, last.volume) {
             matches.push(ScreenRow {
                 instrument: instrument.to_owned(),
                 volume: last.volume,

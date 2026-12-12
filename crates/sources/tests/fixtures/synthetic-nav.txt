@@ -1,0 +1,5 @@
+Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date
+
+Example Mutual Fund
+999001;INZ000000000;-;Example Growth;Direct;Growth;11.234500;29-Feb-2024
+999002;-;-;Example Income;Regular;Income;NA;28-Feb-2024

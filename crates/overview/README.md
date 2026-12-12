@@ -56,6 +56,32 @@ a publication or revision date; historical corrections may already be present.
 No split, dividend or other adjustment is applied. Inconsistent price bases can
 create artificial moves.
 
+## Movers and sector heatmap
+
+```rust
+let movers = artha_overview::movers(
+    &bars, "crates/overview/tests/fixtures/sectors.csv", "2025-05-09", 10,
+)?;
+```
+
+All three lists use the **same two price dates** as breadth. Gainers rank
+strictly positive returns highest first, losers rank negative returns lowest
+first, and active names rank by positive share volume on the selected date.
+A flat stock can be active. Zero volume does not cancel an observed price move.
+Volume is neither rupee turnover nor a proxy for company size.
+
+The limit is **1–100 per list**, never a filter on breadth or heatmap cells.
+Each list restarts competition ranks at one. A tie crossing the limit is
+cut in ascending instrument-key order. The full `unavailable` list preserves
+missing, stale and no-baseline reasons; `unmapped` keys remain outside the
+universe. There is no fallback to a different date if a list is empty.
+
+Each `heatmap` entry is one equal-area sector cell. Use its signed
+`breadth.equal_weight_return_pct` for color and show the percentage plus
+compared/total counts. For example, +10% and −4% with one stale member gives
+**+3% · 2/3** regardless of share volume. Null means no comparable members,
+not a 0% return. No market-cap data or index weights are assumed.
+
 ## Separate dated observations
 
 [Observation file](tests/fixtures/observations.csv):

@@ -18,3 +18,9 @@ In Market and Research, **Choose CSV**, Ctrl/Cmd+O or a single dropped CSV selec
 - In Chart, use `/` to search, Tab to change lists, Space to toggle watching, 1–4 to choose a range and C to switch chart style. Left/right inspects an observation.
 
 Demo mode uses an in-memory market and bundled synthetic research records. The worker briefly materializes those records in private temporary files to run the same parsers as local inputs. Opening a panel in demo never reads a user-selected CSV.
+
+## Saved chart views
+
+On Chart, click **Saved** or use Ctrl/Cmd+S. Type a name and click **Save new** or press Enter. Only the exact instrument key, session range and chart style are stored. Saving never replaces an existing name. Click a saved row to open it, or use Tab, arrows and Enter. Esc returns to the ordinary list. A missing instrument reports an error rather than opening a similar symbol.
+
+Local views are stored in an unencrypted `.views.sqlite3` sidecar next to the market workspace. Viewing an empty collection never creates this file; the first explicit save does. Demo views use an isolated in-memory collection.

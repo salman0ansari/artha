@@ -1,5 +1,6 @@
 //! Artha • local-only market research. No credentials or order pathways.
 mod chart;
+mod presets;
 mod research;
 mod store;
 mod ui;
@@ -9,6 +10,7 @@ use gpui::{
     App, Application, Bounds, Context, ExternalPaths, FocusHandle, KeyDownEvent, MouseMoveEvent,
     PathPromptOptions, TitlebarOptions, Window, WindowBounds, WindowOptions, prelude::*, px, size,
 };
+use presets::Presets;
 use research::{Explorer, Field, Panel, Query};
 use std::{path::PathBuf, sync::mpsc::SyncSender};
 use store::{Edit, Job, PAGE, Snapshot, View};
@@ -19,6 +21,7 @@ struct Desk {
     data: Snapshot,
     view: View,
     explorer: Explorer,
+    presets: Presets,
     loading: bool,
     queued: bool,
     picking: bool,
@@ -32,6 +35,11 @@ struct Desk {
 
 #[derive(Clone, Copy)]
 enum Action {
+    Presets,
+    NameChart,
+    SaveChart,
+    PresetAt(usize),
+    Recall(usize),
     Panel(Option<Panel>),
     Focus(Field),
     Members(bool),
@@ -67,6 +75,7 @@ impl Desk {
                 ..Default::default()
             },
             explorer: Explorer::default(),
+            presets: Presets::default(),
             loading: false,
             queued: false,
             picking: false,
@@ -110,7 +119,10 @@ impl Desk {
                     return;
                 }
                 match result {
-                    Ok(Ok(data)) => {
+                    Ok(Ok(mut data)) => {
+                        if let Some(target) = data.recalled.take() {
+                            this.restore_preset(target);
+                        }
                         this.data = data;
                         this.view.index = this.data.at;
                     }
@@ -171,6 +183,7 @@ impl Desk {
             return;
         }
         self.searching = false;
+        self.presets = Presets::default();
         self.view = View::default();
         self.data = Snapshot::default();
         self.load(Edit::Import(path), cx);
@@ -191,11 +204,23 @@ impl Desk {
     }
 
     fn action(&mut self, a: Action, cx: &mut Context<Self>) {
-        if self.picking || (self.loading && self.explorer.panel.is_some()) {
+        if self.picking || (self.loading && (self.explorer.panel.is_some() || self.presets.open)) {
             return;
         }
         match a {
+            Action::Presets if !self.loading && self.explorer.panel.is_none() => {
+                self.presets(false, cx)
+            }
+            Action::Refresh if self.presets.open => self.presets(false, cx),
+            Action::NameChart => {
+                self.presets.editing = true;
+                self.presets.saved = false;
+            }
+            Action::SaveChart if self.presets.open => self.presets(true, cx),
+            Action::PresetAt(at) => self.presets.select(at),
+            Action::Recall(at) => self.recall(at, cx),
             Action::Panel(panel) if !self.loading => {
+                self.presets = Presets::default();
                 self.searching = false;
                 self.error = None;
                 self.cursor = None;
@@ -253,6 +278,7 @@ impl Desk {
                 .detach();
             }
             Action::Switch if !self.loading => {
+                self.presets = Presets::default();
                 self.explorer = Explorer::default();
                 self.view = View {
                     demo: !self.view.demo,
@@ -280,6 +306,7 @@ impl Desk {
                 self.load(Edit::Browse, cx);
             }
             Action::Watch(watched) => {
+                self.presets = Presets::default();
                 self.view.watched = watched;
                 self.view.index = 0;
                 self.view.query.clear();
@@ -320,6 +347,7 @@ impl Desk {
                 window.remove_window();
                 return;
             }
+            (true, "s") => Some(Action::Presets),
             (true, "o") => Some(Action::Open),
             (true, "r") => Some(Action::Refresh),
             (true, "1") => Some(Action::Panel(None)),
@@ -332,6 +360,10 @@ impl Desk {
         };
         if let Some(action) = shortcut {
             self.action(action, cx);
+            return;
+        }
+        if self.presets.open {
+            self.preset_key(event, cx);
             return;
         }
         if self.explorer.panel.is_some() {

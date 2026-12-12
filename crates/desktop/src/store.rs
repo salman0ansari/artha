@@ -1,9 +1,11 @@
 //! A single SQLite owner off the window thread. Only one page and the selected
-//! history cross the UI boundary for charts. Research uses one bounded result. Sample and local workspaces never share a DB.
+//! history cross the UI boundary for charts. Research uses one bounded result.
+//! Sample and local workspaces never share a DB or chart presets.
 use crate::research::{Panel, Query, Sheet};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use artha_data::{DEMO_SOURCE, Database};
 use artha_domain::Bar;
+use artha_views::{SavedView, Views};
 use futures_channel::oneshot;
 use std::{
     collections::HashSet,
@@ -31,6 +33,7 @@ pub enum Edit {
     Browse,
     Toggle(String, bool),
     Import(PathBuf),
+    Recall(SavedView),
 }
 
 #[derive(Default)]
@@ -44,6 +47,7 @@ pub struct Snapshot {
     pub indicators: Arc<[artha_analytics::Indicators]>,
     pub sources: Vec<String>,
     pub notice: Option<String>,
+    pub recalled: Option<SavedView>,
 }
 
 pub struct Row {
@@ -75,6 +79,11 @@ type Response = Result<Snapshot>;
 pub enum Job {
     Chart(View, Edit, oneshot::Sender<Response>),
     Research(Query, oneshot::Sender<Result<Sheet>>),
+    Presets(
+        bool,
+        Option<SavedView>,
+        oneshot::Sender<Result<Vec<SavedView>>>,
+    ),
 }
 
 pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
@@ -84,29 +93,78 @@ pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
         .spawn(move || {
             let mut sample = None;
             let mut local = None;
+            let mut demo_views = None;
             for job in rx {
-                let demo = match job {
-                    Job::Chart(ref view, ..) => view.demo,
-                    Job::Research(query, reply) if query.panel != Panel::Breadth => {
-                        let result = query.read(None);
-                        let _ = reply.send(result);
-                        continue;
-                    }
-                    Job::Research(ref query, _) => query.demo,
-                };
-                let slot = if demo { &mut sample } else { &mut local };
-                let db = database(slot, demo, &path);
                 match job {
                     Job::Chart(view, edit, reply) => {
-                        let _ = reply.send(db.and_then(|db| read(db, &view, edit)));
+                        let _ = reply.send(
+                            database(
+                                if view.demo { &mut sample } else { &mut local },
+                                view.demo,
+                                &path,
+                            )
+                            .and_then(|db| read(db, &view, edit)),
+                        );
                     }
                     Job::Research(query, reply) => {
-                        let _ = reply.send(db.and_then(|db| query.read(Some(db))));
+                        let result = if query.panel == Panel::Breadth {
+                            database(
+                                if query.demo { &mut sample } else { &mut local },
+                                query.demo,
+                                &path,
+                            )
+                            .and_then(|db| query.read(Some(db)))
+                        } else {
+                            query.read(None)
+                        };
+                        let _ = reply.send(result);
+                    }
+                    Job::Presets(demo, save, reply) => {
+                        let _ = reply.send(presets(demo, &path, &mut demo_views, save));
                     }
                 }
             }
         })?;
     Ok(tx)
+}
+
+fn presets(
+    demo: bool,
+    path: &Option<PathBuf>,
+    demo_views: &mut Option<Views>,
+    save: Option<SavedView>,
+) -> Result<Vec<SavedView>> {
+    let local;
+    let store = if demo {
+        if demo_views.is_none() {
+            *demo_views = Some(Views::memory()?);
+        }
+        demo_views
+            .as_ref()
+            .expect("initialized in-memory collection")
+    } else {
+        let path = match path {
+            Some(path) => path.clone(),
+            None => artha_data::default_path()?,
+        };
+        local = if save.is_some() {
+            Views::open_for(&path)?
+        } else {
+            let Some(store) = Views::existing_for(&path)? else {
+                return Ok(Vec::new());
+            };
+            store
+        };
+        &local
+    };
+    if let Some(view) = save {
+        store.save(&view)?;
+        store
+            .list()
+            .context("Chart saved, but the list could not be refreshed")
+    } else {
+        store.list()
+    }
 }
 
 fn database<'a>(
@@ -133,6 +191,10 @@ fn read(db: &Database, view: &View, edit: Edit) -> Response {
     let mut snapshot = Snapshot::default();
     match edit {
         Edit::Browse => {}
+        Edit::Recall(target) => {
+            target.validate()?;
+            snapshot.recalled = Some(target);
+        }
         Edit::Toggle(symbol, add) => {
             if add {
                 db.watch_add(WATCH, &symbol)?;
@@ -157,18 +219,27 @@ fn read(db: &Database, view: &View, edit: Edit) -> Response {
     snapshot.watched = watch.len();
     let mut names = db.instruments()?;
     snapshot.total = names.len();
-    if view.watched {
+    if view.watched && snapshot.recalled.is_none() {
         // A watchlist may contain symbols before their prices are imported.
         names = watch.iter().cloned().collect();
     }
-    names.retain(|s| s.contains(&view.query));
+    if snapshot.recalled.is_none() {
+        names.retain(|s| s.contains(&view.query));
+    }
     names.sort_by(|a, b| {
         b.starts_with("NSE:")
             .cmp(&a.starts_with("NSE:"))
             .then(a.cmp(b))
     });
     snapshot.matched = names.len();
-    snapshot.at = view.index.min(names.len().saturating_sub(1));
+    snapshot.at = if let Some(target) = &snapshot.recalled {
+        names
+            .iter()
+            .position(|name| name == &target.instrument)
+            .with_context(|| format!("No local bars for {}; chart unchanged", target.instrument))?
+    } else {
+        view.index.min(names.len().saturating_sub(1))
+    };
     let start = snapshot.at / PAGE * PAGE;
     for (i, symbol) in names.into_iter().enumerate().skip(start).take(PAGE) {
         let bars = if snapshot.at == i {
@@ -203,6 +274,59 @@ fn read(db: &Database, view: &View, edit: Edit) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presets_are_insert_only_isolated_and_not_created_on_browse() {
+        use artha_views::{ChartStyle, views_path};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("market.db");
+        let sidecar = views_path(&path).unwrap();
+        let target = SavedView::new("focus", "NSE:ALPHA", 20, ChartStyle::Line).unwrap();
+        let worker = spawn(Some(path.clone())).unwrap();
+        let request = |demo, save| {
+            let (tx, mut rx) = oneshot::channel();
+            worker.send(Job::Presets(demo, save, tx)).unwrap();
+            for _ in 0..500 {
+                if let Some(result) = rx.try_recv().unwrap() {
+                    return result;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("preset worker timeout")
+        };
+        assert!(request(false, None).unwrap().is_empty());
+        assert_eq!(
+            request(true, Some(target.clone())).unwrap(),
+            std::slice::from_ref(&target)
+        );
+        assert!(request(false, None).unwrap().is_empty());
+        assert!(!path.exists() && !sidecar.exists());
+        request(false, Some(target.clone())).unwrap();
+        assert!(sidecar.exists());
+        let conflict = SavedView::new("focus", "NSE:BETA", 60, ChartStyle::Candles).unwrap();
+        assert!(request(false, Some(conflict)).is_err());
+        let reopened = Views::existing_for(&path).unwrap().unwrap();
+        assert_eq!(reopened.open("focus").unwrap(), target);
+    }
+
+    #[test]
+    fn recall_bypasses_filters_but_never_substitutes_a_partial_match() {
+        use artha_views::ChartStyle;
+        let db = Database::memory().unwrap();
+        db.load_demo().unwrap();
+        let view = View {
+            demo: true,
+            watched: true,
+            query: "ALPHA".into(),
+            index: 42,
+        };
+        let target = SavedView::new("focus", "NSE:GAMMA", 20, ChartStyle::Line).unwrap();
+        let result = read(&db, &view, Edit::Recall(target.clone())).unwrap();
+        assert_eq!(result.selected().unwrap().symbol, target.instrument);
+        assert_eq!(result.recalled, Some(target));
+        let missing = SavedView::new("focus", "NSE:GAM", 20, ChartStyle::Line).unwrap();
+        assert!(read(&db, &view, Edit::Recall(missing)).is_err());
+    }
 
     #[test]
     fn sample_navigation_watchlist_and_source_are_isolated() {

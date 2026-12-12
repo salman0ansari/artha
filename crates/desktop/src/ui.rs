@@ -355,18 +355,31 @@ impl Desk {
     }
 
     fn sidebar(&self, compact: bool, height: f32, cx: &Context<Self>) -> Div {
+        let saved = &self.presets;
         let tabs = [
-            ("all", "All", false, self.data.total),
-            ("watchlist", "Watchlist", true, self.data.watched),
+            (
+                "all",
+                "All",
+                !saved.open && !self.view.watched,
+                Some(self.data.total),
+                Action::Watch(false),
+            ),
+            (
+                "watchlist",
+                "Watchlist",
+                !saved.open && self.view.watched,
+                Some(self.data.watched),
+                Action::Watch(true),
+            ),
+            ("saved", "Saved", saved.open, None, Action::Presets),
         ];
         let tabs = row()
             .h(px(48.))
             .mx_4()
             .mb_3()
-            .gap_5()
+            .justify_between()
             .flex_none()
-            .children(tabs.map(|(id, name, watched, count)| {
-                let active = self.view.watched == watched;
+            .children(tabs.map(|(id, name, active, count, action)| {
                 row()
                     .id(id)
                     .h_full()
@@ -375,22 +388,31 @@ impl Desk {
                     .border_b_2()
                     .border_color(rgb(if active { COPPER } else { PANEL }))
                     .hover(|s| s.border_color(rgb(MUTED)))
-                    .on_click(
-                        cx.listener(move |desk, _, _, cx| desk.action(Action::Watch(watched), cx)),
-                    )
+                    .on_click(cx.listener(move |desk, _, _, cx| desk.action(action, cx)))
                     .child(
                         label(name, 13., if active { INK } else { MUTED })
                             .font_weight(FontWeight::SEMIBOLD),
                     )
-                    .child(number(
-                        count.to_string(),
-                        11.,
-                        if active { COPPER } else { QUIET },
-                    ))
+                    .when_some(count, |s, n| {
+                        s.child(number(
+                            n.to_string(),
+                            11.,
+                            if active { COPPER } else { QUIET },
+                        ))
+                    })
             }));
-        let start = self.data.at / PAGE * PAGE;
-        let count = self.data.matched;
-        let end = start + self.data.page.len();
+        let start = if saved.open { saved.at } else { self.data.at } / PAGE * PAGE;
+        let count = if saved.open {
+            saved.rows.len()
+        } else {
+            self.data.matched
+        };
+        let end = (start + PAGE).min(count);
+        let select = if saved.open {
+            Action::PresetAt
+        } else {
+            Action::Select
+        };
         // Keep all seven rows visible, including at the minimum window height.
         let row_height = ((height - 281.) / PAGE as f32).clamp(47., 68.);
         let symbols = col()
@@ -445,7 +467,7 @@ impl Desk {
                     .child(button(
                         "previous",
                         "←",
-                        Action::Select(start.saturating_sub(PAGE)),
+                        select(start.saturating_sub(PAGE)),
                         if start > 0 {
                             Tone::Secondary
                         } else {
@@ -456,7 +478,7 @@ impl Desk {
                     .child(button(
                         "next",
                         "→",
-                        Action::Select(end),
+                        select(end),
                         if end < count {
                             Tone::Secondary
                         } else {
@@ -465,13 +487,19 @@ impl Desk {
                         cx,
                     )),
             );
-        col()
+        let panel = col()
             .flex_none()
             .w(px(if compact { 271. } else { 303. }))
             .bg(rgb(PANEL))
             .border_r_1()
             .border_color(rgb(EDGE))
-            .child(tabs)
+            .child(tabs);
+        if saved.open {
+            return panel
+                .child(self.saved_rows(start, end, row_height, cx))
+                .child(pagination);
+        }
+        panel
             .child(self.search(cx))
             .child(
                 row()
@@ -484,6 +512,108 @@ impl Desk {
             )
             .child(symbols)
             .child(pagination)
+    }
+
+    fn saved_rows(&self, start: usize, end: usize, height: f32, cx: &Context<Self>) -> Div {
+        let menu = &self.presets;
+        let empty = menu.name.is_empty();
+        let enabled = !self.loading && !empty && !self.data.bars.is_empty();
+        let input = row()
+            .id("save-name")
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .h_full()
+            .px_2()
+            .cursor(CursorStyle::IBeam)
+            .rounded(px(5.))
+            .bg(rgb(BASE))
+            .border_1()
+            .border_color(rgb(if menu.editing { COPPER } else { EDGE }))
+            .on_click(cx.listener(|d, _, _, cx| d.action(Action::NameChart, cx)))
+            .child(
+                label(
+                    if empty { "Name this chart" } else { &menu.name },
+                    12.,
+                    if empty { QUIET } else { INK },
+                )
+                .truncate(),
+            )
+            .when(menu.editing, |s| {
+                s.child(div().h(px(15.)).w(px(1.)).bg(rgb(COPPER)))
+            });
+        col()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(
+                row()
+                    .h(px(34.))
+                    .flex_none()
+                    .mx_4()
+                    .gap_2()
+                    .child(input)
+                    .child(button(
+                        "save-chart",
+                        "Save new",
+                        Action::SaveChart,
+                        if enabled {
+                            Tone::Primary
+                        } else {
+                            Tone::Disabled
+                        },
+                        cx,
+                    )),
+            )
+            .child(row().h(px(40.)).px_4().flex_none().child(label(
+                if self.view.demo {
+                    "SAVED  /  IN MEMORY"
+                } else {
+                    "SAVED  /  THIS WORKSPACE"
+                },
+                10.,
+                QUIET,
+            )))
+            .when(end == 0, |s| {
+                s.child(
+                    label(
+                        if self.loading {
+                            "Loading…"
+                        } else {
+                            "No saved charts"
+                        },
+                        13.,
+                        MUTED,
+                    )
+                    .px_4(),
+                )
+            })
+            .children((start..end).map(|i| {
+                let item = &menu.rows[i];
+                let active = menu.at == i && !menu.editing;
+                col()
+                    .id(("saved-row", i))
+                    .h(px(height))
+                    .flex_none()
+                    .justify_center()
+                    .gap_1()
+                    .px_4()
+                    .border_l_2()
+                    .border_color(rgb(if active { COPPER } else { PANEL }))
+                    .when(active, |s| s.bg(rgb(TINT)))
+                    .when(!active, |s| s.hover(|s| s.bg(rgb(GRID))))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |d, _, _, cx| d.action(Action::Recall(i), cx)))
+                    .child(label(&item.name, 14., if active { COPPER } else { INK }).truncate())
+                    .child(
+                        number(
+                            format!("{} · {} · {}", item.instrument, item.sessions, item.style),
+                            11.,
+                            MUTED,
+                        )
+                        .truncate(),
+                    )
+            }))
     }
 
     fn quote(&self, item: &Row, compact: bool, cx: &Context<Self>) -> Div {
@@ -849,6 +979,22 @@ impl Desk {
             return bar
                 .child(label(error, 12., DOWN).flex_1().truncate())
                 .child(label("Esc  Dismiss", 11., MUTED));
+        }
+        if self.presets.open {
+            let status = if self.loading {
+                "Reading workspace…"
+            } else if self.presets.saved {
+                "Saved chart view"
+            } else if self.view.demo {
+                "Demo views stay in memory"
+            } else {
+                "Local views are unencrypted"
+            };
+            return bar.child(label(status, 12., MUTED).flex_1()).child(label(
+                "Tab   Change focus      ↑↓   Select      Enter   Save or open      Esc   Back",
+                11.,
+                MUTED,
+            ));
         }
         if self.explorer.panel.is_some() {
             return bar.child(label("Read only   /   IST   /   Not live", 12., MUTED).flex_1())

@@ -2,11 +2,13 @@
 //! orders or recommendations. Prices are in paise; returns are percentage points.
 mod backtest;
 mod indicators;
+mod query;
 mod screen;
 
 pub use backtest::{Backtest, BacktestConfig, EquityPoint, Side, Trade, backtest};
 pub use indicators::{Indicators, indicators};
-pub use screen::{ScreenFilter, ScreenRow, screen};
+pub use query::ScreenQuery;
+pub use screen::{ScreenFilter, ScreenRow, screen, screen_query};
 
 use anyhow::{Result, ensure};
 use artha_domain::Bar;

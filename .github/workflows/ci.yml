@@ -17,6 +17,10 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
       - name: Format
         run: cargo fmt --all -- --check
+      - name: Test declarative strategy recipe smoke without credentials
+        run: |
+          cargo build --locked -p artha
+          python3 -B scripts/smoke_strategy_lab.py target/debug/artha
       - name: Verify package assembly on fixtures
         run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
       - name: Test offline crates

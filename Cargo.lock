@@ -187,6 +187,7 @@ dependencies = [
  "anyhow",
  "artha-domain",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

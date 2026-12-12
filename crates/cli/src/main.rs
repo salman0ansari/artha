@@ -1,3 +1,4 @@
+mod crypto;
 #[cfg(feature = "upstox")]
 mod live;
 mod local;
@@ -96,6 +97,11 @@ enum Command {
     Market {
         #[command(subcommand)]
         command: market::Market,
+    },
+    /// Read historical crypto candles by venue, quote currency and UTC interval.
+    Crypto {
+        #[command(subcommand)]
+        command: crypto::Crypto,
     },
     /// Inspect and import authorized market data sources.
     Source {
@@ -251,6 +257,7 @@ fn run(cli: Cli) -> Result<()> {
             return local::summarize(file, &model, port, &output);
         }
         Command::Market { command } => return market::market(command, cli.db, &output),
+        Command::Crypto { command } => return crypto::run(command, &output),
         Command::Source { command } => return research::source(command, cli.db, &output),
         #[cfg(feature = "upstox")]
         Command::Live { keys } => return live::quote(&keys, cli.db.as_deref(), &output),
@@ -291,6 +298,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Path
         | Command::View { .. }
         | Command::Market { .. }
+        | Command::Crypto { .. }
         | Command::Source { .. }
         | Command::Fundamentals { .. }
         | Command::Calendar(..)

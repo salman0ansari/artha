@@ -2,7 +2,7 @@
 resolver = "3"
 members = [
   "crates/domain", "crates/data", "crates/analytics", "crates/cli",
-  "crates/desktop", "crates/sources", "crates/research", "crates/portfolio", "crates/overview", "crates/derivatives", "crates/report", "crates/views", "crates/local-notes",
+  "crates/crypto", "crates/desktop", "crates/sources", "crates/research", "crates/portfolio", "crates/overview", "crates/derivatives", "crates/report", "crates/views", "crates/local-notes",
 ]
 default-members = ["crates/cli"]
 

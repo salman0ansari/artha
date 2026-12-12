@@ -20,9 +20,9 @@ jobs:
       - name: Verify package assembly on fixtures
         run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
       - name: Test offline crates
-        run: cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio -p artha-overview -p artha-derivatives -p artha-report -p artha-views -p artha-local-notes --all-features
+        run: cargo test --locked -p artha -p artha-crypto -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio -p artha-overview -p artha-derivatives -p artha-report -p artha-views -p artha-local-notes --all-features
       - name: Lint
-        run: cargo clippy --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio -p artha-overview -p artha-derivatives -p artha-report -p artha-views -p artha-local-notes --all-features --all-targets -- -D warnings
+        run: cargo clippy --locked -p artha -p artha-crypto -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio -p artha-overview -p artha-derivatives -p artha-report -p artha-views -p artha-local-notes --all-features --all-targets -- -D warnings
 
   desktop-linux:
     runs-on: ubuntu-24.04

@@ -195,6 +195,7 @@ fn replay(bars: &[Bar], strategy: Strategy, config: &SimulationConfig) -> Result
         });
 
         let decision = signal(Observation {
+            open: bar.open_paise,
             high: bar.high_paise,
             low: bar.low_paise,
             close: bar.close_paise,

@@ -52,6 +52,23 @@ def main():
         result = json.loads(first.stdout)
         expect(result["synthetic_demo"], "demo provenance missing")
         expect(len(result["data"]["rows"]) == 3, "unexpected recipe result count")
+        roster = run(binary, ["--demo", "--json", "lab", "list"], scratch, env)
+        expect(roster.returncode == 0, "could not list the built-in strategies")
+        presets = json.loads(roster.stdout)["data"]
+        expect(len(presets) >= 40, "strategy roster regressed below 40")
+        suite = scratch / "all-presets.json"
+        suite.write_text(json.dumps({
+            "version": 1,
+            "id": "entire-suite",
+            "name": "Synthetic complete strategy replay",
+            "strategies": [
+                {"id": "rule-" + str(i), "label": rule["type"], "strategy": rule}
+                for i, rule in enumerate(presets)
+            ],
+        }), encoding="utf-8")
+        full = run(binary, [*command[:-1], str(suite)], scratch, env)
+        expect(full.returncode == 0, f"extended suite failed: {full.stderr.decode(errors='replace')}")
+        expect(len(json.loads(full.stdout)["data"]["rows"]) == len(presets), "a strategy was silently omitted")
         expect(not database.exists(), "demo opened a real workspace")
         broken = scratch / "broken.json"
         altered = dict(bundle, command="echo never-executed")

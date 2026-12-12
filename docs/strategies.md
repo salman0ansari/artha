@@ -84,6 +84,22 @@ required to run, even if no qualifying signal actually occurs.
 | `parabolic_sar` step_bps 200, max_bps 2000 | 3 | Bullish SAR regime | Bearish SAR regime |
 | `regression` period 20, min_r2_bps 5000 | period | Positive least-squares slope and R² at least minimum | Nonpositive slope or weak fit |
 | `ultimate_oscillator` short 7, medium 14, long 28, oversold 30, overbought 70 | long + 1 | Weighted buying-pressure oscillator ≤ oversold | Oscillator ≥ overbought |
+| `vortex` period 14, min_spread_bps 500 | period + 1 | VI+ − VI− above spread | Below negative spread |
+| `chandelier` period 22, multiplier_bps 30000 | period + 1 | Close above prior highest high, absent a stop breach | Close below prior ratcheted ATR stop |
+| `squeeze` period 20, width_bps 20000, multiplier_bps 15000 | period + 1 | Compression ends above upper Keltner channel | Close below EMA |
+| `hull` period 16 | period + round(√period) | Hull average rises | Hull average falls |
+| `trix` period 15 | 3 × period − 1 | Triple EMA rate of change positive | Rate negative |
+| `connors_rsi` price_period 3, streak_period 2, rank_period 50, oversold 10, overbought 90 | 1 + max(price, streak, rank + 1) | Composite score ≤ oversold | Composite ≥ overbought |
+| `force_index` period 13 | period + 1 | EMA of price change × volume positive | EMA negative |
+| `ease_of_movement` period 14 | period + 1 | Mean ease of movement positive | Mean negative |
+| `pivot_breakout` level 1 | 2 | Close above prior pivot resistance | Close below prior pivot support |
+| `coppock` short 11, long 14, smoothing 10 | long + smoothing | Weighted two-horizon return sum positive | Sum negative |
+| `inside_bar` expiry 3 | 3 | Close breaks above the containing range before expiry | Breaks below an active containing range |
+| `engulfing` | 2 | Bullish body strictly engulfs prior bearish body | Bearish body strictly engulfs prior bullish body |
+| `gap_reversal` gap_bps 100 | 2 | Opens down by at least gap, closes at/above prior close | Opens up by at least gap, closes at/below prior close |
+| `ulcer_trend` period 14, max_rms_bps 500 | 2 × period − 1 | Close above SMA and rolling RMS drawdown within ceiling | Either condition fails |
+| `fisher` period 10, threshold_milli 1000 | period + 1 | Fisher turns up from at/below negative threshold | Turns down from at/above positive threshold |
+| `relative_vigor` period 10 | period + 7 | Smoothed body/range ratio crosses above signal | Crosses below signal |
 
 - Fast must be below slow. A crossover needs a previous pair: a tie can
   precede a cross; starting above the slow line is not a cross. EMA seeds
@@ -154,6 +170,55 @@ required to run, even if no qualifying signal actually occurs.
   The daily data must use one consistent volume unit. A daily VWMA is not
   an intraday VWAP.
 
+### Volatility, filters and price-action conventions
+
+- Vortex divides the rolling sum of |high − prior low| and the sum of
+  |low − prior high| by summed true range. A zero denominator is undefined.
+  Use a minimum spread in 0–9,999 bps.
+- The chandelier rule sets a stop at rolling highest high minus multiplier ×
+  ATR. On each close, test **yesterday's** stop, then reset it on a breach
+  or tighten it for tomorrow. Exit has priority. This is a trailing close
+  rule, not an intraday sale or a guarantee against overnight gaps.
+- A squeeze means both Bollinger bands are strictly inside the Keltner
+  channel, including the difference between their SMA and EMA centers.
+  A release must happen immediately after compression and above the upper
+  Keltner line. Use a period ≥ 3; widths are multipliers, not returns.
+- Ulcer trend uses drawdown from each trailing period's peak close. Take
+  the root mean square of another full period of those observations, including
+  zeros. This filter is distinct from the report's portfolio drawdown. Period
+  ≥ 2; ceiling 0–9,999 bps.
+- A WMA weights from 1 (oldest) to N (newest). For Hull, smooth
+  2 × WMA(floor(N/2)) − WMA(N) with WMA(round(√N)); N ≥ 4. TRIX uses three
+  successive mean-seeded EMAs of period ≥ 2. Coppock applies a WMA to the sum
+  of short- and long-window percentage changes, short < long. These are **daily
+  observations**, not the monthly bars used by some implementations.
+- Connors RSI averages Wilder RSI of closes, Wilder RSI of signed streaks,
+  and the percentage of the prior rank window's one-day returns strictly
+  below today's. Streaks start at zero, reset to zero on ties and restart at
+  ±1 on reversals. All three components must exist. The preset uses 50 past
+  returns so it can also run on the 90-observation synthetic demo.
+- Fisher normalizes the current high-low midpoint to [−1, 1] within the
+  period's midpoints. Smooth with 0.33 weight on the latest value and clamp
+  to ±0.999. The output is atanh(smoothed) + half the prior output. A flat
+  range resets the series. Period ≥ 2; threshold is 1–7,500 thousandths.
+- Force index uses volume as a multiplier. Ease of movement instead takes a
+  mean of midpoint change × range / volume. A zero-volume session requires a
+  fresh window of nonzero volumes for ease of movement. Common positive scale
+  factors do not affect the signs.
+- For the prior bar's H, L and C, set P = (H + L + C) / 3. The resistance
+  and support pairs are (2P − L, 2P − H), (P + H − L, P − H + L), or
+  (H + 2(P − L), L − 2(H − P)) for pivot levels 1, 2 or 3. No rounding.
+- An inside bar has strictly lower high and higher low than its predecessor.
+  Keep the containing bar's range for the next expiry observations, ignore
+  nested setups while active, and consume it on a breakout or expiry.
+  Engulfing uses open-close bodies, not wicks; dojis and tied edges do not
+  qualify. Gap reversal uses the prior close as base, gap 1–9,999 bps.
+- Relative vigor applies 1:2:2:1 weights to four consecutive daily bodies
+  (close − open) and ranges (high − low). Divide their respective period
+  sums, then form a 1:2:2:1 signal line over four index values. Zero total
+  range resets the crossover history. The opening price in these patterns
+  is consulted **only at the completed close**, never to fill that signal.
+
 Williams %R equals raw stochastic %K minus 100 over the same range. A
 negative z-score entry with a zero-score exit is already the lower-band
 Bollinger rule under the same mean and variance convention. These are not
@@ -163,9 +228,10 @@ counted a second time under different names.
 
 | Inputs | Supported here |
 | --- | --- |
-| Daily closes | Buy-and-hold, SMA/EMA crosses, RSI, Bollinger, MACD, momentum, KAMA and regression |
-| Daily highs, lows and closes | Donchian, Supertrend, stochastic, Keltner, ADX, Aroon, Ichimoku, CCI, SAR and ultimate oscillator |
-| Daily volume as well | Volume-confirmed breakout, OBV, MFI, VWMA and CMF |
+| Daily closes | Buy-and-hold, SMA/EMA crosses, RSI, Bollinger, MACD, momentum, KAMA, regression, Hull, TRIX, Connors RSI, Coppock and ulcer trend |
+| Daily highs, lows and closes | Donchian, Supertrend, stochastic, Keltner, ADX, Aroon, Ichimoku, CCI, SAR, ultimate oscillator, Vortex, chandelier, squeeze, pivots, inside bars and Fisher |
+| Daily open as well | Engulfing, gap reversal and relative vigor |
+| Daily volume as well | Volume-confirmed breakout, OBV, MFI, VWMA, CMF, force index and ease of movement |
 | Aligned histories and point-in-time universes | No multi-asset rotation, pairs, cross-sectional factors or portfolio optimizer |
 | Intraday bars, ticks, spreads or depth | No session VWAP, order-book, scalping or market-making simulation |
 | Expiring contracts, options surfaces or implied volatility | No derivative, roll, Greeks or volatility-arbitrage backtest |

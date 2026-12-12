@@ -146,3 +146,38 @@ pub(super) fn cmf(period: usize, threshold_bps: u32) -> Model {
         )
     })
 }
+
+pub(super) fn force_index(period: usize) -> Model {
+    let mut previous = None;
+    let mut average = super::Smooth::new(period, false);
+    Box::new(move |bar| {
+        let change = bar.close - previous.replace(bar.close)?;
+        let force = average.push(change as f64 * bar.volume as f64)?;
+        decide(force > 0.0, force < 0.0)
+    })
+}
+
+pub(super) fn ease_of_movement(period: usize) -> Model {
+    let mut previous = None;
+    let mut flows = flow(period);
+    let mut consecutive = 0_usize;
+    Box::new(move |bar| {
+        let midpoint = i128::from(bar.high) + i128::from(bar.low);
+        let change = midpoint - previous.replace(midpoint)?;
+        if bar.volume == 0 {
+            // The denominator is unavailable. Require an entire fresh
+            // window before emitting another signal.
+            consecutive = 0;
+            return None;
+        }
+        consecutive += 1;
+        let value = change as f64 * (bar.high - bar.low) as f64 / bar.volume as f64;
+        let (up, down) = flows(value)?;
+        if consecutive < period {
+            return None;
+        }
+        // Common shape and volume multipliers cancel against zero.
+        let direction = compare(up, down);
+        decide(direction.is_gt(), direction.is_lt())
+    })
+}

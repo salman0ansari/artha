@@ -1,7 +1,10 @@
 //! Each model sees exactly one completed observation at a time. It cannot
 //! inspect the next open or the rest of the history, including its length.
 mod oscillators;
+mod patterns;
+mod smoothing;
 mod trend;
+mod volatility;
 mod volume;
 
 use super::Strategy;
@@ -13,6 +16,7 @@ use std::{cmp::Ordering, collections::VecDeque};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Observation {
+    pub open: i64,
     pub high: i64,
     pub low: i64,
     pub close: i64,
@@ -183,6 +187,54 @@ pub(super) fn model(strategy: Strategy) -> Model {
             oversold,
             overbought,
         } => oscillators::ultimate_oscillator(short, medium, long, oversold, overbought),
+        Strategy::Vortex {
+            period,
+            min_spread_bps,
+        } => volatility::vortex(period, min_spread_bps),
+        Strategy::Chandelier {
+            period,
+            multiplier_bps,
+        } => volatility::chandelier(period, multiplier_bps),
+        Strategy::Squeeze {
+            period,
+            width_bps,
+            multiplier_bps,
+        } => volatility::squeeze(period, width_bps, multiplier_bps),
+        Strategy::Hull { period } => smoothing::hull(period),
+        Strategy::Trix { period } => smoothing::trix(period),
+        Strategy::ConnorsRsi {
+            price_period,
+            streak_period,
+            rank_period,
+            oversold,
+            overbought,
+        } => oscillators::connors_rsi(
+            price_period,
+            streak_period,
+            rank_period,
+            oversold,
+            overbought,
+        ),
+        Strategy::ForceIndex { period } => volume::force_index(period),
+        Strategy::EaseOfMovement { period } => volume::ease_of_movement(period),
+        Strategy::PivotBreakout { level } => patterns::pivot_breakout(level),
+        Strategy::Coppock {
+            short,
+            long,
+            smoothing,
+        } => smoothing::coppock(short, long, smoothing),
+        Strategy::InsideBar { expiry } => patterns::inside_bar(expiry),
+        Strategy::Engulfing => patterns::engulfing(),
+        Strategy::GapReversal { gap_bps } => patterns::gap_reversal(gap_bps),
+        Strategy::UlcerTrend {
+            period,
+            max_rms_bps,
+        } => volatility::ulcer_trend(period, max_rms_bps),
+        Strategy::Fisher {
+            period,
+            threshold_milli,
+        } => oscillators::fisher(period, threshold_milli),
+        Strategy::RelativeVigor { period } => patterns::relative_vigor(period),
         Strategy::BuyAndHold => {
             let mut first = Some(Side::Buy);
             Box::new(move |_| first.take())
@@ -222,17 +274,9 @@ pub(super) fn model(strategy: Strategy) -> Model {
             overbought,
         } => {
             let mut prior = None;
-            let mut gains = Smooth::new(period, true);
-            let mut losses = Smooth::new(period, true);
+            let mut level = oscillators::rsi(period);
             Box::new(move |bar| {
-                let delta = (bar.close - prior.replace(bar.close)?) as f64;
-                let (up, down) = gains
-                    .push(delta.max(0.0))
-                    .zip(losses.push((-delta).max(0.0)))?;
-                if up + down == 0.0 {
-                    return None;
-                }
-                let value = 100.0 * up / (up + down);
+                let value = level(bar.close - prior.replace(bar.close)?)?;
                 decide(
                     !compare(value, f64::from(oversold)).is_gt(),
                     !compare(value, f64::from(overbought)).is_lt(),

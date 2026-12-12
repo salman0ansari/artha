@@ -617,10 +617,16 @@ fn large_exact_prices_do_not_erase_incremental_moves() {
         b.volume = Some(u64::MAX);
     }
     for rule in Strategy::presets() {
-        // MFI intentionally weights by absolute price, not just its change.
-        // Scale it instead of translating. Other presets here use differences
-        // or zero-threshold momentum, all invariant to a constant shift.
-        if matches!(rule, Mfi { .. }) {
+        // Price-weighted flow, gap and percentage-change rules need
+        // multiplicative scaling rather than an additive translation.
+        if matches!(
+            rule,
+            Mfi { .. }
+                | ConnorsRsi { .. }
+                | Coppock { .. }
+                | GapReversal { .. }
+                | UlcerTrend { .. }
+        ) {
             let mut scaled = low.clone();
             for b in &mut scaled {
                 let factor = i64::MAX / 300;

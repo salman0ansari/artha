@@ -52,6 +52,7 @@ pub fn daily_signals(bars: &[PriceCandle], strategy: Strategy) -> Result<Vec<Opt
             strategy.name()
         );
         signals.push(next(Observation {
+            open: bar.open,
             high: bar.high,
             low: bar.low,
             close: bar.close,

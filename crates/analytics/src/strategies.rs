@@ -27,6 +27,65 @@ pub const MAX_PERIOD: usize = 4_096;
 pub enum Strategy {
     #[serde(deserialize_with = "empty_parameters")]
     BuyAndHold,
+    Vortex {
+        period: usize,
+        min_spread_bps: u32,
+    },
+    Chandelier {
+        period: usize,
+        multiplier_bps: u32,
+    },
+    Squeeze {
+        period: usize,
+        width_bps: u32,
+        multiplier_bps: u32,
+    },
+    Hull {
+        period: usize,
+    },
+    Trix {
+        period: usize,
+    },
+    ConnorsRsi {
+        price_period: usize,
+        streak_period: usize,
+        rank_period: usize,
+        oversold: u8,
+        overbought: u8,
+    },
+    ForceIndex {
+        period: usize,
+    },
+    EaseOfMovement {
+        period: usize,
+    },
+    PivotBreakout {
+        level: u8,
+    },
+    Coppock {
+        short: usize,
+        long: usize,
+        smoothing: usize,
+    },
+    InsideBar {
+        expiry: usize,
+    },
+    #[serde(deserialize_with = "empty_parameters")]
+    Engulfing,
+    GapReversal {
+        gap_bps: u32,
+    },
+    UlcerTrend {
+        period: usize,
+        max_rms_bps: u32,
+    },
+    Fisher {
+        period: usize,
+        threshold_milli: u32,
+    },
+    RelativeVigor {
+        period: usize,
+    },
     Adx {
         period: usize,
         min_adx: u8,
@@ -167,11 +226,33 @@ fn thresholds(oversold: u8, overbought: u8) -> Result<()> {
     Ok(())
 }
 
+// Round the square root to the nearest integer without float arithmetic.
+fn hull_smoothing(n: usize) -> usize {
+    let floor = n.isqrt();
+    floor + usize::from(n - floor * floor > floor)
+}
+
 impl Strategy {
     /// Stable identifier, identical to the serialized `type` value.
     pub const fn name(self) -> &'static str {
         match self {
             Self::BuyAndHold => "buy_and_hold",
+            Self::Vortex { .. } => "vortex",
+            Self::Chandelier { .. } => "chandelier",
+            Self::Squeeze { .. } => "squeeze",
+            Self::Hull { .. } => "hull",
+            Self::Trix { .. } => "trix",
+            Self::ConnorsRsi { .. } => "connors_rsi",
+            Self::ForceIndex { .. } => "force_index",
+            Self::EaseOfMovement { .. } => "ease_of_movement",
+            Self::PivotBreakout { .. } => "pivot_breakout",
+            Self::Coppock { .. } => "coppock",
+            Self::InsideBar { .. } => "inside_bar",
+            Self::Engulfing => "engulfing",
+            Self::GapReversal { .. } => "gap_reversal",
+            Self::UlcerTrend { .. } => "ulcer_trend",
+            Self::Fisher { .. } => "fisher",
+            Self::RelativeVigor { .. } => "relative_vigor",
             Self::Adx { .. } => "adx",
             Self::Aroon { .. } => "aroon",
             Self::Ichimoku { .. } => "ichimoku",
@@ -206,6 +287,8 @@ impl Strategy {
                 | Self::Mfi { .. }
                 | Self::Vwma { .. }
                 | Self::Cmf { .. }
+                | Self::ForceIndex { .. }
+                | Self::EaseOfMovement { .. }
         )
     }
 
@@ -215,6 +298,114 @@ impl Strategy {
     pub fn minimum_bars(self) -> Result<usize> {
         let observations = match self {
             Self::BuyAndHold => 1,
+            Self::Vortex {
+                period,
+                min_spread_bps,
+            } => {
+                window(period)?;
+                ensure!(
+                    min_spread_bps < 10_000,
+                    "expected Vortex spread below 10000 bps"
+                );
+                period + 1
+            }
+            Self::Chandelier {
+                period,
+                multiplier_bps,
+            } => {
+                window(period)?;
+                factor(multiplier_bps)?;
+                period + 1
+            }
+            Self::Squeeze {
+                period,
+                width_bps,
+                multiplier_bps,
+            } => {
+                window(period)?;
+                factor(width_bps)?;
+                factor(multiplier_bps)?;
+                ensure!(period >= 3, "expected squeeze period >= 3");
+                period + 1
+            }
+            Self::Hull { period } => {
+                window(period)?;
+                ensure!(period >= 4, "expected Hull period >= 4");
+                period + hull_smoothing(period)
+            }
+            Self::Trix { period } => {
+                window(period)?;
+                ensure!(period >= 2, "expected TRIX period >= 2");
+                3 * period - 1
+            }
+            Self::ConnorsRsi {
+                price_period,
+                streak_period,
+                rank_period,
+                oversold,
+                overbought,
+            } => {
+                window(price_period)?;
+                window(streak_period)?;
+                window(rank_period)?;
+                thresholds(oversold, overbought)?;
+                1 + price_period.max(streak_period).max(rank_period + 1)
+            }
+            Self::ForceIndex { period } | Self::EaseOfMovement { period } => {
+                window(period)?;
+                period + 1
+            }
+            Self::PivotBreakout { level } => {
+                ensure!((1..=3).contains(&level), "expected pivot level in 1..=3");
+                2
+            }
+            Self::Coppock {
+                short,
+                long,
+                smoothing,
+            } => {
+                pair(short, long)?;
+                window(smoothing)?;
+                long + smoothing
+            }
+            Self::InsideBar { expiry } => {
+                window(expiry)?;
+                3
+            }
+            Self::Engulfing => 2,
+            Self::GapReversal { gap_bps } => {
+                ensure!(
+                    (1..10_000).contains(&gap_bps),
+                    "expected gap in 1..=9999 bps"
+                );
+                2
+            }
+            Self::UlcerTrend {
+                period,
+                max_rms_bps,
+            } => {
+                window(period)?;
+                ensure!(
+                    period >= 2 && max_rms_bps < 10_000,
+                    "expected ulcer period >= 2 and max_rms_bps < 10000"
+                );
+                2 * period - 1
+            }
+            Self::Fisher {
+                period,
+                threshold_milli,
+            } => {
+                window(period)?;
+                ensure!(
+                    period >= 2 && (1..=7500).contains(&threshold_milli),
+                    "expected Fisher period >= 2 and threshold in 1..=7500 thousandths"
+                );
+                period + 1
+            }
+            Self::RelativeVigor { period } => {
+                window(period)?;
+                period + 7
+            }
             Self::Adx { period, min_adx } => {
                 window(period)?;
                 ensure!(
@@ -474,6 +665,48 @@ impl Strategy {
                 oversold: 30,
                 overbought: 70,
             },
+            Self::Vortex {
+                period: 14,
+                min_spread_bps: 500,
+            },
+            Self::Chandelier {
+                period: 22,
+                multiplier_bps: 30000,
+            },
+            Self::Squeeze {
+                period: 20,
+                width_bps: 20000,
+                multiplier_bps: 15000,
+            },
+            Self::Hull { period: 16 },
+            Self::Trix { period: 15 },
+            Self::ConnorsRsi {
+                price_period: 3,
+                streak_period: 2,
+                rank_period: 50,
+                oversold: 10,
+                overbought: 90,
+            },
+            Self::ForceIndex { period: 13 },
+            Self::EaseOfMovement { period: 14 },
+            Self::PivotBreakout { level: 1 },
+            Self::Coppock {
+                short: 11,
+                long: 14,
+                smoothing: 10,
+            },
+            Self::InsideBar { expiry: 3 },
+            Self::Engulfing,
+            Self::GapReversal { gap_bps: 100 },
+            Self::UlcerTrend {
+                period: 14,
+                max_rms_bps: 500,
+            },
+            Self::Fisher {
+                period: 10,
+                threshold_milli: 1000,
+            },
+            Self::RelativeVigor { period: 10 },
         ]
     }
 }

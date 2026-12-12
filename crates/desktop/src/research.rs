@@ -1,5 +1,6 @@
 //! Read-only research requests. Only a single validated, bounded input is
 //! consumed per request; the UI never reads a file or queries SQLite directly.
+use crate::desk::board::{CalendarFilter, Market, Navigation};
 use anyhow::{Context, Result, ensure};
 use artha_data::Database;
 use artha_derivatives::Chain;
@@ -18,16 +19,27 @@ pub enum Panel {
     Filings,
     Calendar,
     Options,
+    Movers,
 }
 
 impl Panel {
     pub fn market(self) -> bool {
-        matches!(self, Self::Breadth | Self::Macro)
+        matches!(self, Self::Movers | Self::Breadth | Self::Macro)
+    }
+
+    // Movers and the full breadth table are two reads of the same
+    // selected sector universe and cutoff, never two competing input forms.
+    fn input_index(self) -> usize {
+        match self {
+            Self::Movers => Self::Breadth as usize,
+            panel => panel as usize,
+        }
     }
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Breadth => "Sector breadth",
+            Self::Movers => "Market movers",
             Self::Macro => "Macro & flows",
             Self::Filings => "Company filings",
             Self::Calendar => "Event calendar",
@@ -37,7 +49,7 @@ impl Panel {
 
     pub fn prompt(self) -> &'static str {
         match self {
-            Self::Breadth => "Choose sector mapping CSV",
+            Self::Movers | Self::Breadth => "Choose sector mapping CSV",
             Self::Macro => "Choose observations CSV",
             Self::Filings => "Choose fundamentals CSV",
             Self::Calendar => "Choose calendar CSV",
@@ -48,7 +60,7 @@ impl Panel {
     pub fn fields(self) -> &'static [Field] {
         use Field::*;
         match self {
-            Self::Breadth | Self::Macro => &[AsOf],
+            Self::Movers | Self::Breadth | Self::Macro => &[AsOf],
             Self::Calendar => &[AsOf, Through],
             Self::Filings => &[Instrument, AsOf],
             Self::Options => &[Instrument, AsOf, Rate, Yield],
@@ -57,10 +69,12 @@ impl Panel {
 
     fn fixture(self) -> &'static [u8] {
         match self {
-            Self::Breadth => include_bytes!("../../overview/tests/fixtures/sectors.csv"),
+            Self::Movers | Self::Breadth => {
+                include_bytes!("../../overview/tests/fixtures/sectors.csv")
+            }
             Self::Macro => include_bytes!("../../overview/tests/fixtures/observations.csv"),
             Self::Filings => include_bytes!("../../research/fixtures/fundamentals.csv"),
-            Self::Calendar => include_bytes!("../../research/fixtures/calendar.csv"),
+            Self::Calendar => include_bytes!("../fixtures/calendar.csv"),
             Self::Options => include_bytes!("../../derivatives/fixtures/options.csv"),
         }
     }
@@ -114,6 +128,7 @@ impl Field {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Form {
     pub path: Option<PathBuf>,
+    pub calendar: CalendarFilter,
     values: [String; 5],
 }
 
@@ -153,6 +168,7 @@ impl Form {
 }
 
 pub enum Sheet {
+    Movers(Box<Market>),
     Breadth(Overview),
     Macro(Vec<Observation>),
     Filings(Vec<Fundamental>),
@@ -163,6 +179,7 @@ pub enum Sheet {
 impl Sheet {
     pub fn len(&self, members: bool) -> usize {
         match self {
+            Self::Movers(r) => r.report.active.len(),
             Self::Breadth(r) if members => r.rows.len(),
             Self::Breadth(r) => r.sectors.len(),
             Self::Macro(rows) => rows.len(),
@@ -215,23 +232,28 @@ impl Query {
         validate_date(as_of).context("As of")?;
         let instrument = || normalize_instrument(self.form.value(Instrument));
         match self.panel {
-            Panel::Breadth => {
+            Panel::Movers | Panel::Breadth => {
                 // A common prior session requires only the final two eligible
                 // observations per instrument. Never collect all price history.
                 let mut bars = Vec::new();
-                db.context("Missing price workspace")?
-                    .for_each_history(|history| {
-                        let end = history.partition_point(|b| b.date.as_str() <= as_of);
-                        bars.extend_from_slice(&history[end.saturating_sub(2)..end]);
-                        ensure!(
-                            bars.len() <= 1_000_000,
-                            "Too many observations for this universe."
-                        );
-                        Ok(())
-                    })?;
-                Ok(Sheet::Breadth(artha_overview::overview(
-                    &bars, path, as_of,
-                )?))
+                let db = db.context("Missing price workspace")?;
+                db.for_each_history(|history| {
+                    let end = history.partition_point(|b| b.date.as_str() <= as_of);
+                    bars.extend_from_slice(&history[end.saturating_sub(2)..end]);
+                    ensure!(
+                        bars.len() <= 1_000_000,
+                        "Too many observations for this universe."
+                    );
+                    Ok(())
+                })?;
+                if self.panel == Panel::Movers {
+                    let movers = artha_overview::movers(&bars, path, as_of, 30)?;
+                    Ok(Sheet::Movers(Box::new(Market::read(db, movers)?)))
+                } else {
+                    Ok(Sheet::Breadth(artha_overview::overview(
+                        &bars, path, as_of,
+                    )?))
+                }
             }
             Panel::Macro => Ok(Sheet::Macro(artha_overview::observations(path, as_of)?)),
             Panel::Filings => Ok(Sheet::Filings(artha_research::fundamentals(
@@ -239,11 +261,24 @@ impl Query {
                 &instrument()?,
                 as_of,
             )?)),
-            Panel::Calendar => Ok(Sheet::Calendar(artha_research::calendar(
-                path,
-                as_of,
-                self.form.value(Through),
-            )?)),
+            Panel::Calendar => {
+                let filter = self.form.calendar;
+                let watch = if filter.watch {
+                    Some(
+                        db.context("Missing watchlist workspace")?
+                            .watchlist(crate::store::WATCH)?,
+                    )
+                } else {
+                    None
+                };
+                Ok(Sheet::Calendar(artha_research::calendar_filtered(
+                    path,
+                    as_of,
+                    self.form.value(Through),
+                    watch.as_deref(),
+                    filter.kind.as_slice(),
+                )?))
+            }
             Panel::Options => {
                 let pct = |field: Field| -> Result<f64> {
                     self.form
@@ -275,6 +310,7 @@ pub struct Explorer {
     pub replace: bool,
     pub at: usize,
     pub members: bool,
+    pub navigation: Navigation,
 }
 
 impl Explorer {
@@ -285,8 +321,8 @@ impl Explorer {
         self.field = None;
         self.members = false;
         if let Some(p) = panel {
-            let form =
-                self.forms[p as usize].get_or_insert_with(|| Form::initial(p, demo, symbol, date));
+            let form = self.forms[p.input_index()]
+                .get_or_insert_with(|| Form::initial(p, demo, symbol, date));
             if from_desk && !symbol.is_empty() && p.fields().contains(&Field::Instrument) {
                 form.link_symbol(symbol);
             }
@@ -294,19 +330,20 @@ impl Explorer {
     }
 
     pub fn form(&self) -> &Form {
-        self.forms[self.panel.expect("research panel") as usize]
+        self.forms[self.panel.expect("research panel").input_index()]
             .as_ref()
             .expect("initialized form")
     }
 
     fn form_mut(&mut self) -> &mut Form {
-        self.forms[self.panel.expect("research panel") as usize]
+        self.forms[self.panel.expect("research panel").input_index()]
             .as_mut()
             .expect("initialized form")
     }
 
     pub fn clear(&mut self) {
         self.sheet = None;
+        self.navigation = Navigation::default();
         self.at = 0;
     }
 
@@ -320,6 +357,12 @@ impl Explorer {
             _ => return,
         }
         self.links.revision = self.links.revision.wrapping_add(1);
+    }
+
+    pub fn set_calendar(&mut self, filter: CalendarFilter) {
+        self.clear();
+        self.field = None;
+        self.form_mut().calendar = filter;
     }
 
     pub fn choose(&mut self, path: Option<PathBuf>) {
@@ -375,7 +418,11 @@ impl Explorer {
     }
 
     pub fn count(&self) -> usize {
-        self.sheet.as_ref().map_or(0, |s| s.len(self.members))
+        match self.sheet.as_ref() {
+            Some(Sheet::Movers(market)) => market.leaders(self.navigation.list).len(),
+            Some(sheet) => sheet.len(self.members),
+            None => 0,
+        }
     }
 
     pub fn select(&mut self, index: usize) {

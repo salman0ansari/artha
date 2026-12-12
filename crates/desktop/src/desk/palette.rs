@@ -94,8 +94,13 @@ impl Palette {
             Action::Panel(Some(Panel::Options)),
         );
         add(
-            "Market breadth",
+            "Market movers & sector heatmap",
             "Ctrl 2",
+            Action::Panel(Some(Panel::Movers)),
+        );
+        add(
+            "Market breadth",
+            "Sectors",
             Action::Panel(Some(Panel::Breadth)),
         );
         add("Macro & flows", "Ctrl 3", Action::Panel(Some(Panel::Macro)));
@@ -151,6 +156,17 @@ impl Desk {
         cx.notify();
     }
 
+    pub fn open_symbol(&mut self, symbol: String, date: Option<String>, cx: &mut Context<Self>) {
+        self.pane = None;
+        self.presets = Presets::default();
+        self.explorer.enter(None, self.view.demo, "", "");
+        self.view.watched = false;
+        self.view.query.clear();
+        self.searching = false;
+        self.controls.expanded = false;
+        self.load(Edit::Locate(symbol, date), cx);
+    }
+
     pub fn choose_result(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(pick) = self
             .controls
@@ -163,16 +179,7 @@ impl Desk {
         };
         self.controls.palette = None;
         match pick {
-            Pick::Symbol(symbol) => {
-                self.pane = None;
-                self.presets = Presets::default();
-                self.explorer.enter(None, self.view.demo, "", "");
-                self.view.watched = false;
-                self.view.query.clear();
-                self.searching = false;
-                self.controls.expanded = false;
-                self.load(Edit::Locate(symbol), cx);
-            }
+            Pick::Symbol(symbol) => self.open_symbol(symbol, None, cx),
             Pick::Compare(symbol) => {
                 self.controls.reader.open(Section::Overview);
                 self.controls.expanded = false;

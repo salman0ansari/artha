@@ -217,6 +217,21 @@ impl Desk {
         self.load(Edit::Browse, cx);
     }
 
+    pub fn show_session(&mut self, index: usize) {
+        if let Some(back) = self.data.bars.len().checked_sub(index.saturating_add(1))
+            && let Some(range) = crate::chart::RANGES.iter().position(|&n| n >= back)
+        {
+            self.range = self.range.max(range);
+            let n = self
+                .data
+                .bars
+                .len()
+                .min(crate::chart::RANGES[self.range] + 1);
+            self.controls.reader.open(Section::Overview);
+            self.cursor = Some(n - 1 - back);
+        }
+    }
+
     pub fn company_command(&mut self, cmd: Command, cx: &mut Context<Self>) {
         if self.loading
             || self.picking
@@ -241,20 +256,7 @@ impl Desk {
                 reader.open(Section::News);
                 reader.position = index;
             }
-            Command::ShowSession(index) => {
-                if let Some(back) = self.data.bars.len().checked_sub(index.saturating_add(1))
-                    && let Some(range) = crate::chart::RANGES.iter().position(|&n| n >= back)
-                {
-                    self.range = self.range.max(range);
-                    let n = self
-                        .data
-                        .bars
-                        .len()
-                        .min(crate::chart::RANGES[self.range] + 1);
-                    reader.open(Section::Overview);
-                    self.cursor = Some(n - 1 - back);
-                }
-            }
+            Command::ShowSession(index) => self.show_session(index),
             Command::Statement(kind) => {
                 reader.statement = kind;
                 reader.line = 0;

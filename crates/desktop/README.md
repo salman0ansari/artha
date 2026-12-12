@@ -5,7 +5,7 @@ From the repository root, run `cargo run --locked -p artha-desktop -- --demo` fo
 | Ctrl / Cmd | View | Local input |
 | --- | --- | --- |
 | 1 | Desk | Import or drop a [daily price CSV](../../docs/local-workspace.md) into the workspace. |
-| 2 | Market → Breadth | Select a [sector mapping](../overview/README.md) for local prices. Switch between sectors and the ranked instruments. |
+| 2 | Market → Movers | Link a [sector mapping](../overview/README.md) for local prices. Open Breadth for the complete classifications, including unavailable rows. |
 | 3 | Market → Macro & flows | Select a [dated observation file](../overview/README.md). |
 | 4 | Research → Filings | Select [fundamentals](../research/README.md) and enter a canonical instrument key. |
 | 5 | Research → Calendar | Select an [event file](../research/README.md) and enter an inclusive end date. |
@@ -25,6 +25,14 @@ In Market and Research, **Choose CSV**, Ctrl/Cmd+O or a single dropped CSV selec
 - Filings and scheduled events use their own labeled IST research cutoffs, not the chart cursor. The desk shows up to two filing periods/scopes and four upcoming issuer or market-wide events. Open their full panels for detail. Local mode does not fall back to demo disclosures.
 
 Demo mode uses an in-memory market and bundled synthetic research records. The worker briefly materializes those records in private temporary files to run the same parsers as local inputs. Opening a panel in demo never reads a user-selected CSV.
+
+## Market movers and event calendar
+
+**Market** (Ctrl/Cmd+2) shares its mapping and IST cutoff with **Breadth**. Every list requires prices on the same two dates. Rankings show up to 30 gainers, losers and positive share volumes. A one-sided session hides an empty list until selected. The heatmap uses equal area and signed, equal-weight sector means. Unpriced sectors are unavailable, not flat. No index, split adjustment, market-cap weighting or live market feed is assumed.
+
+- Use ←/→ for lists and ↑/↓ for the selected ticker, or click a row. The chart shows up to 20 observed sessions ending on the cutoff; historical trends outside the bounded recent price window are unavailable. Press **G** to open that chart on the desk. If the date is outside the desk's range, a notice accompanies the latest close instead.
+- **Calendar** (Ctrl/Cmd+5) uses the as-of date for known announcements and an inclusive schedule end date. Revisions and cancellations apply before filtering. Choose a type with ←/→ or the filter bar. **W** toggles the Default watchlist, which excludes market-wide releases. An empty watchlist means no matching events. Add a ticker with Space on the desk.
+- Click a marked calendar day for its first event, or use ↑/↓ and Page Up/Down. Month arrows jump to the next or previous month with scheduled items. **G** opens an issuer's chart only if imported prices exist. The desk digest remains linked to its selected issuer and market-wide releases, not the full calendar's filters.
 
 ## Linked financials and news
 

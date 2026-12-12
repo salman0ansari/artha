@@ -23,7 +23,38 @@ The generator writes invented weekdays and prices to a temporary workspace. It c
 | Volume filter, 500 results | 276.79 ms |
 | Exact-date comparison, 31 peers and one benchmark | 2.99 ms |
 
-These are repeatability baselines, not competitor or desktop-rendering benchmarks. Watchlist coverage still scans too much history relative to its scope; that is a candidate for measured optimization.
+These are historical repeatability baselines, not competitor or desktop-rendering benchmarks.
+
+## Watchlist coverage after scoped index lookups
+
+A paired Linux x86_64 run used the same disposable database of 250,000
+invented observations and the same release compiler (Rust 1.100.1) for both
+versions. Each case includes CLI startup and JSON output. Seven samples per
+binary, with the A/B order alternated after warm-up, gave these medians:
+
+| Coverage query | Before | Indexed watchlist |
+| --- | ---: | ---: |
+| Whole workspace | 110.42 ms | 111.48 ms |
+| 16-symbol watchlist | 124.19 ms | 32.24 ms |
+| Same watchlist with a historical cutoff | 76.74 ms | 20.56 ms |
+| 2-symbol watchlist, including one with no history | 107.75 ms | 27.58 ms |
+
+Every timed response matched the original JSON byte for byte and the workspace
+file was unchanged. The query starts with the selected watchlist and seeks each
+member's bounded history using the existing SQLite primary key. No schema
+migration or new index is needed. A full-workspace lookup still establishes
+the latest stored date, so the figures are not latency guarantees.
+
+Build the parent and updated versions in separate checkouts using
+`cargo build --locked -p artha --release`, then run with Python 3.11 or newer:
+
+```sh
+python3 -B scripts/benchmark_coverage.py --before /path/to/old/artha \
+  --after /path/to/updated/artha --runs 7
+```
+
+Use trusted locally built executables. The benchmark runs without tokens or
+a live data source and checks that historical and unpriced rows stay intact.
 
 ## Compare peers
 

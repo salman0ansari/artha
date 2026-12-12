@@ -90,3 +90,60 @@ fn latest_source_output_is_bounded_and_marks_truncation() -> Result<()> {
     assert!(r.rows[0].latest_sources_truncated);
     Ok(())
 }
+
+#[test]
+fn scoped_coverage_keeps_members_without_observations_at_the_cutoff() -> Result<()> {
+    let db = Database::memory()?;
+    db.import_bars(
+        &[
+            bar("NSE:ALPHA", "2025-01-02"),
+            bar("NSE:ALPHA", "2025-01-03"),
+            bar("NSE:ALPHA", "2025-01-09"),
+            bar("NSE:LATER", "2025-01-06"),
+            bar("NSE:OTHER", "2025-01-04"),
+        ],
+        "daily",
+    )?;
+    db.import_bars(&[bar("NSE:ALPHA", "2025-01-03")], "independent")?;
+    for name in ["NSE:ALPHA", "NSE:LATER", "NSE:EMPTY"] {
+        db.watch_add("Primary", name)?;
+    }
+    db.watch_add("Secondary", "NSE:OTHER")?;
+
+    let r = db.coverage(Some("2025-01-04"), Some("Primary"), 10)?;
+    assert_eq!(r.latest_stored_session.as_deref(), Some("2025-01-04"));
+    assert_eq!(r.first_scoped_observation.as_deref(), Some("2025-01-02"));
+    assert_eq!(r.last_scoped_observation.as_deref(), Some("2025-01-03"));
+    assert_eq!((r.instruments, r.sessions), (3, 2));
+    assert_eq!(
+        (
+            r.at_latest_stored_session,
+            r.behind_latest_stored_session,
+            r.missing_history
+        ),
+        (0, 1, 2)
+    );
+    assert_eq!(
+        r.rows
+            .iter()
+            .map(|row| row.instrument.as_str())
+            .collect::<Vec<_>>(),
+        ["NSE:EMPTY", "NSE:LATER", "NSE:ALPHA"]
+    );
+    for row in &r.rows[..2] {
+        assert_eq!(row.status, MissingHistory);
+        assert_eq!(row.sessions, 0);
+        assert!(row.first_observation.is_none());
+        assert!(row.last_observation.is_none());
+        assert!(row.latest_sources.is_empty());
+    }
+    assert_eq!(r.rows[2].status, BehindLatestStoredSession);
+    assert_eq!(r.rows[2].latest_sources, ["daily", "independent"]);
+
+    let no_market_yet = db.coverage(Some("2025-01-01"), Some("Primary"), 1)?;
+    assert_eq!((no_market_yet.instruments, no_market_yet.sessions), (3, 0));
+    assert_eq!(no_market_yet.missing_history, 3);
+    assert!(no_market_yet.latest_stored_session.is_none());
+    assert_eq!(no_market_yet.rows.len(), 1);
+    Ok(())
+}

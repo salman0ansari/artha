@@ -47,6 +47,7 @@ struct Desk {
 
 #[derive(Clone, Copy)]
 enum Action {
+    Crypto(desk::crypto::Command),
     Board(desk::board::Command),
     Company(desk::company::Command),
     #[cfg(feature = "upstox")]
@@ -196,6 +197,9 @@ impl Desk {
                     Ok(Ok(sheet)) => {
                         this.explorer.link_result(true);
                         this.explorer.sheet = Some(sheet);
+                        if this.explorer.panel == Some(Panel::Crypto) {
+                            this.crypto_loaded();
+                        }
                     }
                     Ok(Err(err)) => this.error = Some(format!("{err:#}")),
                     Err(_) => this.error = Some("Research worker stopped. Restart Artha.".into()),
@@ -255,6 +259,7 @@ impl Desk {
             return;
         }
         match a {
+            Action::Crypto(command) => self.crypto_command(command, cx),
             Action::Board(command) => self.board_command(command, cx),
             Action::Company(command) => self.company_command(command, cx),
             #[cfg(feature = "upstox")]
@@ -454,6 +459,7 @@ impl Desk {
             (true, "e") => Some(Action::Report),
             (true, "o") => Some(Action::Open),
             (true, "r") => Some(Action::Refresh),
+            (true, "0") => Some(Action::Panel(Some(Panel::Crypto))),
             (true, "1") => Some(Action::Panel(None)),
             (true, "2") => Some(Action::Panel(Some(Panel::Movers))),
             (true, "3") => Some(Action::Panel(Some(Panel::Macro))),
@@ -496,6 +502,9 @@ impl Desk {
             let at = self.explorer.at;
             let page = research::page_size(window.viewport_size().height.into());
             let editing = self.explorer.field.is_some();
+            if self.explorer.panel == Some(Panel::Crypto) && self.crypto_key(event, cx) {
+                return;
+            }
             if !cmd && !editing && self.board_key(key.key.as_str(), cx) {
                 return;
             }

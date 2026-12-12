@@ -4,6 +4,7 @@ From the repository root, run `cargo run --locked -p artha-desktop -- --demo` fo
 
 | Ctrl / Cmd | View | Local input |
 | --- | --- | --- |
+| 0 | Crypto spot | Open a [historical crypto candles CSV](../crypto/fixtures/crypto.csv) outside the stock database. |
 | 1 | Desk | Import or drop a [daily price CSV](../../docs/local-workspace.md) into the workspace. |
 | 2 | Market → Movers | Link a [sector mapping](../overview/README.md) for local prices. Open Breadth for the complete classifications, including unavailable rows. |
 | 3 | Market → Macro & flows | Select a [dated observation file](../overview/README.md). |
@@ -25,6 +26,15 @@ In Market and Research, **Choose CSV**, Ctrl/Cmd+O or a single dropped CSV selec
 - Filings and scheduled events use their own labeled IST research cutoffs, not the chart cursor. The desk shows up to two filing periods/scopes and four upcoming issuer or market-wide events. Open their full panels for detail. Local mode does not fall back to demo disclosures.
 
 Demo mode uses an in-memory market and bundled synthetic research records. The worker briefly materializes those records in private temporary files to run the same parsers as local inputs. Opening a panel in demo never reads a user-selected CSV.
+
+## Crypto spot
+
+Press Ctrl/Cmd+0 or choose **Crypto**. In local mode use **Crypto CSV**, Ctrl/Cmd+O or a single dropped file containing historical spot candles you are permitted to use. The reader accepts up to 32 MiB, 250,000 observations and 2,048 series. Empty date bounds show all data. Both bounds refer to **candle starts in UTC**: YYYY-MM-DD includes a whole day, or use YYYY-MM-DDTHH:MM:SSZ for precise bounds. A candle is not known at its start.
+
+- Ctrl/Cmd+F filters by venue, pair or interval. Use ↑/↓ and Enter to select. Each venue, BASE/QUOTE and interval combination is a distinct series. Price is quote units per one base unit. Volume is base units, not an INR value or number of trades.
+- Inspect a candle with the mouse, click to pin, use ←/→ or Home/End, and pan with Page Up/Down. Keys 1–4 change the visible observation count. C switches between candles and the closing line.
+- G jumps to the next gap. Each missing run consumes one amber break on the observation axis, not a fabricated row. The detail and table report the number of intervals missing before that candle within the requested window.
+- The viewer does not contact an exchange, convert currency, write to the stock workspace, place orders or simulate crypto fills. The bundled BTC and ETH data are synthetic. **Unlink** clears the local file association.
 
 ## Market movers and event calendar
 

@@ -103,6 +103,7 @@ impl Palette {
             "Sectors",
             Action::Panel(Some(Panel::Breadth)),
         );
+        add("Crypto spot", "Ctrl 0", Action::Panel(Some(Panel::Crypto)));
         add("Macro & flows", "Ctrl 3", Action::Panel(Some(Panel::Macro)));
         add("Research desk", "Ctrl 1", Action::Panel(None));
         add("Portfolio", "Ctrl 7", Action::Book(Book::Portfolio));

@@ -2,6 +2,7 @@
 //! one optional comparison and bounded research excerpts cross to GPUI.
 pub mod board;
 pub mod company;
+pub mod crypto;
 mod palette;
 pub use palette::{Palette, Pick};
 

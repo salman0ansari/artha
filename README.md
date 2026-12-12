@@ -64,6 +64,7 @@ See [local workspace and CSV rules](docs/local-workspace.md) for details. Dates 
 | Simulation | Moving-average backtests filled at the next observed open, with configurable simulated costs |
 | Research | Local AMFI/Upstox file inspection, point-in-time filings and event calendar |
 | Ledger | Independent manual portfolio and paper books with dated close marks |
+| Market research | Session breadth and sectors, dated macro observations, model-based option chains, Markdown export |
 | Offline workflow | SQLite workspace, CSV import, JSON CLI output and explicitly synthetic demo |
 
 Use the [source guide](docs/data-sources.md) for permitted local imports and [screen expressions](crates/analytics/QUERY.md) to build a custom filter. The [research fixtures](crates/research/README.md) show the filings and calendar format.
@@ -83,6 +84,17 @@ cargo run --locked -- --db practice.sqlite3 ledger --book paper show
 
 Ledger commands only record what you enter. They never place or route orders, and the local sidecar is not encrypted. FIFO cost is exact paise and supports whole shares. Marks use the most recent available dated close, not a live valuation. If marks are unavailable, Artha shows missing totals rather than filling them with zero.
 
+### Market views and reports
+
+```bash
+cargo run --locked -- --demo market overview crates/overview/tests/fixtures/sectors.csv 2025-05-09
+cargo run --locked -- market macro crates/overview/tests/fixtures/observations.csv 2025-05-09
+cargo run --locked -- market options crates/derivatives/fixtures/options.csv NSE:ALPHA 2025-08-15 --risk-free-pct 5 --dividend-pct 0
+cargo run --locked -- --demo market report NSE:ALPHA 2025-05-09 artha-observation.md
+```
+
+Breadth uses only comparable closing observations and isn't an index. Option Greeks are estimates under assumptions you provide, not trade instructions. Reports are local Markdown files; exporting never overwrites or uploads them.
+
 ## Road to v1
 
 1. **Local market desk**: import, browse, chart, watch, screen and backtest historical data.
@@ -90,4 +102,4 @@ Ledger commands only record what you enter. They never place or route orders, an
 3. **Market research panels**: sector/market breadth, derivatives and macro imports, local reports, saved workspaces and faster navigation.
 4. **Release candidate**: reproducible installers, data and schema compatibility, accessibility, performance, and platform checks. No v1 is declared until those are done.
 
-Development: `cargo fmt --all -- --check`; `cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio --all-features`. Use Conventional Commits and a milestone PR to `main`.
+Development: `cargo fmt --all -- --check`; `cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio -p artha-overview -p artha-derivatives -p artha-report --all-features`. Use Conventional Commits and a milestone PR to `main`.

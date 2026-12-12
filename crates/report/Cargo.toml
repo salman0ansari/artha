@@ -1,0 +1,11 @@
+[package]
+name = "artha-report"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Bounded offline Markdown research snapshots for Artha"
+
+[dependencies]
+anyhow = "1"
+artha-domain = { path = "../domain" }
+tempfile = "3"

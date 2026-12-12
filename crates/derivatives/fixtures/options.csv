@@ -1,0 +1,11 @@
+instrument,observed_on,spot_on,spot_inr,expiry,strike_inr,side,bid_inr,ask_inr,mark_inr,open_interest,volume,source
+NSE:ALPHA,2025-08-15,2025-08-15,100,2026-08-15,100,call,10.40,10.50,,1200,42,Synthetic daily options
+NSE:ALPHA,2025-08-15,2025-08-15,100,2026-08-15,100,put,,,5.57,980,21,Synthetic daily options
+NSE:ALPHA,2025-08-14,2025-08-14,99,2026-08-15,100,call,,,9.40,,,Synthetic prior call
+NSE:ALPHA,2025-08-16,2025-08-16,101,2026-08-15,100,call,,,11.10,,,Synthetic later call
+NSE:ALPHA,2025-08-15,2025-08-15,100,2026-08-15,90,CE,,,2,0,0,Synthetic below bound
+NSE:ALPHA,2025-08-15,2025-08-15,100,2026-08-15,90,PE,1.00,4.00,,,,Synthetic wide book
+NSE:ALPHA,2025-08-14,2025-08-14,99,2026-08-15,110,call,,,4.00,,,Synthetic stale quote
+NSE:ALPHA,2025-08-15,2025-08-15,100,2026-08-15,110,put,,,,,,Synthetic missing price
+NSE:ALPHA,2025-08-15,2025-08-14,99,2025-09-30,100,call,,,3.00,,,Synthetic stale spot
+BSE:900001,2025-08-15,2025-08-15,200,2025-09-30,200,PE,,,6.00,,,Synthetic BSE option

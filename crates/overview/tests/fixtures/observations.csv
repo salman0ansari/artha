@@ -1,0 +1,5 @@
+kind,series,observed_on,published_on,unit,value,source
+macro,Example annual change,2025-04-30,2025-05-05,percent,3.1250,Invented release
+macro,Example annual change,2025-04-30,2025-05-12,percent,3.1375,Invented revision
+fii,Example equity net flow,2025-05-08,2025-05-09,INR,-12345.67,Invented flow report
+dii,Example equity net flow,2025-05-08,2025-05-09,INR,7654.32,Invented flow report

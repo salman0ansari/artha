@@ -1,0 +1,15 @@
+[package]
+name = "artha-overview"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Offline point-in-time market breadth, sector summaries and labeled observations"
+
+[dependencies]
+anyhow = "1"
+artha-domain = { path = "../domain" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"

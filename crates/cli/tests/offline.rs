@@ -159,3 +159,65 @@ fn bounded_screen_query_validates_even_an_empty_workspace() {
     ));
     assert!(report["data"].as_array().is_some());
 }
+
+#[test]
+fn market_views_label_comparable_sessions_and_options_assumptions() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("prices.sqlite3");
+    let mk = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sectors = mk.join("../overview/tests/fixtures/sectors.csv");
+    let options = mk.join("../derivatives/fixtures/options.csv");
+    let breadth = json(artha(
+        &db,
+        &[
+            "--demo",
+            "--json",
+            "market",
+            "overview",
+            sectors.to_str().unwrap(),
+            "2025-05-09",
+        ],
+    ));
+    assert_eq!(breadth["synthetic_demo"], true);
+    assert_eq!(breadth["data"]["previous_session"], "2025-05-08");
+    assert_eq!(breadth["data"]["breadth"]["advanced"], 4);
+    let report = json(artha(
+        &db,
+        &[
+            "--json",
+            "market",
+            "options",
+            options.to_str().unwrap(),
+            "NSE:ALPHA",
+            "2025-08-15",
+            "--risk-free-pct",
+            "5",
+            "--dividend-pct",
+            "0",
+        ],
+    ));
+    assert_eq!(report["data"]["risk_free_pct"], 5.0);
+    assert_eq!(report["data"]["rows"][1]["put"]["reason"], "wide_spread");
+    assert!(!db.exists());
+}
+
+#[test]
+fn market_report_creates_a_new_local_file_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("prices.sqlite3");
+    let dest = dir.path().join("research.md");
+    let args = [
+        "--demo",
+        "market",
+        "report",
+        "NSE:ALPHA",
+        "2025-05-09",
+        dest.to_str().unwrap(),
+    ];
+    ok(artha(&db, &args));
+    let expected = fs::read(&dest).unwrap();
+    assert!(String::from_utf8_lossy(&expected).contains("Synthetic demo"));
+    assert!(!artha(&db, &args).status.success());
+    assert_eq!(fs::read(&dest).unwrap(), expected);
+    assert!(!db.exists());
+}

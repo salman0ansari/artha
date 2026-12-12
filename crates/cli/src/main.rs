@@ -1,3 +1,4 @@
+mod market;
 mod research;
 
 use anyhow::{Context, Result, bail};
@@ -55,6 +56,11 @@ enum Command {
     Indicators { instrument: String },
     /// Filter each instrument using its latest observed session.
     Screen(ScreenArgs),
+    /// Market breadth, macro data, derivatives and local reports.
+    Market {
+        #[command(subcommand)]
+        command: market::Market,
+    },
     /// Inspect and import authorized market data sources.
     Source {
         #[command(subcommand)]
@@ -207,6 +213,7 @@ fn run(cli: Cli) -> Result<()> {
                 writeln!(o, "{}", path.display())
             });
         }
+        Command::Market { command } => return market::market(command, cli.db, &output),
         Command::Source { command } => return research::source(command, cli.db, &output),
         Command::Fundamentals {
             file,
@@ -243,6 +250,7 @@ fn run(cli: Cli) -> Result<()> {
     };
     match command {
         Command::Path
+        | Command::Market { .. }
         | Command::Source { .. }
         | Command::Fundamentals { .. }
         | Command::Calendar { .. }

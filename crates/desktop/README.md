@@ -1,6 +1,6 @@
 # Native workspace
 
-From the repository root, run `cargo run --locked -p artha-desktop -- --demo` for invented examples, or replace `--demo` with `--db prices.sqlite3` for a local workspace. Without a path, the local workspace uses `ARTHA_DB` or the OS data directory. No view connects to a price feed or routes orders.
+From the repository root, run `cargo run --locked -p artha-desktop -- --demo` for invented examples, or replace `--demo` with `--db prices.sqlite3` for a local workspace. Without a path, the local workspace uses `ARTHA_DB` or the OS data directory. The default build stays offline. The optional Upstox snapshot view is separate from the desk; no view routes orders.
 
 | Ctrl / Cmd | View | Local input |
 | --- | --- | --- |
@@ -25,6 +25,15 @@ In Market and Research, **Choose CSV**, Ctrl/Cmd+O or a single dropped CSV selec
 - Filings and scheduled events use their own labeled IST research cutoffs, not the chart cursor. The desk shows up to two filing periods/scopes and four upcoming issuer or market-wide events. Open their full panels for detail. Local mode does not fall back to demo disclosures.
 
 Demo mode uses an in-memory market and bundled synthetic research records. The worker briefly materializes those records in private temporary files to run the same parsers as local inputs. Opening a panel in demo never reads a user-selected CSV.
+
+## Linked financials and news
+
+Select a priced ticker, then press **F** for financials or **N** for news. In either view, Ctrl/Cmd+O, the source button or dropping a single CSV links that kind of file, not prices. Return to **Chart** or press Esc before importing prices. Local mode never substitutes the demo files. Use only records you are permitted to retain.
+
+- **Financials:** use the [statements schema](../research/fixtures/statements.csv). Pick consolidated or standalone, quarterly (**Q**) or annual (**A**), and INR, lakh or crore. Switch between income, balance sheet and cash flow (**I**, **B**, **C**). Click a row to chart its reported values. Select a period with ←/→, a column heading or a chart bar to inspect exact INR, reporting dates, filing date and source. A star marks restatements; missing data stays blank (—), not zero.
+- **News:** link [headline references](../research/fixtures/headlines.csv). Use ←/→ or click a row to read the full headline, timestamp, publisher and reference URL. Links are inert; **Copy URL** copies one reference. Matching uses the exact instrument and Indian publication date. When available, the daily chart ends on that date. **Show on chart** selects the same session on the desk if within its range. Closing data is not evidence of an intraday reaction.
+- **As of:** both views start at the selected ticker's latest stored close date. Press **D**, enter YYYY-MM-DD and press Enter to pin an end-of-day IST cutoff as you change tickers with ↑/↓. **Use close** restores the default. Filings and calendar have independent dates. A cutoff never changes or fetches market prices.
+- **Reload** rereads these files. The news index is otherwise held in memory for paging and ticker changes; financials are validated again on symbol, frequency or scope changes. **Unlink** removes the current source without changing the file. Switching workspaces clears both sources.
 
 ## Saved chart views
 

@@ -281,7 +281,7 @@ impl Desk {
                     .when(!demo && chart, |s| {
                         s.child(button(
                             "import",
-                            "Open CSV",
+                            self.controls.reader.section.button(),
                             Action::Open,
                             if busy { Tone::Disabled } else { Tone::Primary },
                             cx,
@@ -813,6 +813,10 @@ impl Desk {
     }
 
     fn graph(&self, plot: Plot, cx: &Context<Self>) -> Div {
+        self.graph_with_cursor(plot, true, cx)
+    }
+
+    fn graph_with_cursor(&self, plot: Plot, interactive: bool, cx: &Context<Self>) -> Div {
         let bars = plot.bars();
         let ticks = plot.ticks();
         let n = bars.len();
@@ -852,14 +856,24 @@ impl Desk {
             .h_full()
             .min_w_0()
             .flex_1()
-            .cursor(CursorStyle::Crosshair)
-            .on_mouse_move(cx.listener(Self::inspect))
-            .on_hover(cx.listener(|desk, inside: &bool, _, cx| {
-                if !inside && desk.cursor.take().is_some() {
-                    cx.notify();
-                }
-            }))
-            .child(plot.element(self.hit.clone(), self.candles, self.cursor));
+            .when(interactive, |s| {
+                s.cursor(CursorStyle::Crosshair)
+                    .on_mouse_move(cx.listener(Self::inspect))
+                    .on_hover(cx.listener(|desk, inside: &bool, _, cx| {
+                        if !inside && desk.cursor.take().is_some() {
+                            cx.notify();
+                        }
+                    }))
+            })
+            .child(plot.element(
+                self.hit.clone(),
+                self.candles,
+                if interactive {
+                    self.cursor
+                } else {
+                    Some(n - 1)
+                },
+            ));
         col()
             .flex_1()
             .min_h_0()
@@ -1069,6 +1083,18 @@ impl Desk {
         if self.explorer.panel.is_some() {
             return bar.child(label("Read only   /   IST   /   Not live", 12., MUTED).flex_1())
                 .child(label("Tab   Edit      Enter   Apply      ↑↓   Inspect      PgUp / PgDn   Page      Esc   Back", 11., MUTED));
+        }
+        if self.controls.reader.section != crate::desk::company::Section::Overview {
+            let keys = if self.controls.reader.editing.is_some() {
+                "YYYY-MM-DD   ·   Enter to apply   ·   Esc to cancel"
+            } else if self.controls.reader.section == crate::desk::company::Section::Financials {
+                "↑↓   Symbol      ←→   Period      I B C   Statement      Q A   Frequency      D   Cutoff      Esc   Desk"
+            } else {
+                "↑↓   Symbol      ←→   Headline      D   Cutoff      Esc   Desk"
+            };
+            return bar
+                .child(label("Offline   /   IST   /   Read only", 12., MUTED).flex_1())
+                .child(label(keys, 11., INK));
         }
         let status = if self.loading {
             "Reading workspace…"

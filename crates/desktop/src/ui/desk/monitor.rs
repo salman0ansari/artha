@@ -187,6 +187,7 @@ impl Desk {
                     .hover(|s| s.bg(rgb(HOVER)))
                     .on_click(cx.listener(move |d, _, _, cx| {
                         if !d.loading {
+                            d.controls.reader.open(Section::Overview);
                             d.view.peer = Some(symbol.clone());
                             d.load(Edit::Browse, cx);
                         }

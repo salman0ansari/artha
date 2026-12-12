@@ -1,11 +1,13 @@
 //! A single linked workspace. The price cursor and stock selection drive
 //! every price panel; filings / events have their own explicit cutoffs.
 mod charting;
+mod company;
 mod inspector;
 mod launcher;
 mod monitor;
 
 use super::*;
+use crate::desk::company::{Command, Section};
 use crate::desk::{Comparison, Excerpt, Palette, Pick, period};
 
 const STRIP: u32 = 0x162230;
@@ -112,6 +114,9 @@ impl Desk {
         let Some(plot) = Plot::new(&self.data, self.range) else {
             return body.child(panes.child(self.empty(cx)));
         };
+        if self.controls.reader.section != Section::Overview {
+            return body.child(panes.child(self.company_pane(width - left, height, cx)));
+        }
         let offset = self
             .cursor
             .unwrap_or(plot.bars().len() - 1)
@@ -142,7 +147,7 @@ impl Desk {
             .flex_none()
             .h(px(46.))
             .px_3()
-            .gap_3()
+            .gap(px(if width < 1120. { 8. } else { 12. }))
             .border_b_1()
             .border_color(rgb(EDGE))
             .child(number(exchange, 12., COPPER).font_weight(FontWeight::BOLD))
@@ -188,8 +193,28 @@ impl Desk {
                 item.watched,
                 cx,
             ))
-            .child(tiny("desk-saved", "Saved", Action::Presets, false, cx))
+            .when(width > 1080., |s| {
+                s.child(tiny("desk-saved", "Saved", Action::Presets, false, cx))
+            })
             .child(rule())
+            .when(!bars.is_empty(), |s| {
+                s.children(
+                    [
+                        ("desk-overview", "Chart", Section::Overview),
+                        ("desk-financials", "Financials", Section::Financials),
+                        ("desk-news", "News", Section::News),
+                    ]
+                    .map(|(id, title, mode)| {
+                        tiny(
+                            id,
+                            title,
+                            Action::Company(Command::Section(mode)),
+                            self.controls.reader.section == mode,
+                            cx,
+                        )
+                    }),
+                )
+            })
             .child(tiny(
                 "desk-filings",
                 "Filings",
@@ -204,14 +229,16 @@ impl Desk {
                 false,
                 cx,
             ))
-            .child(tiny(
-                "desk-options",
-                "Options",
-                Action::Panel(Some(Panel::Options)),
-                false,
-                cx,
-            ))
-            .when(!bars.is_empty(), |s| {
+            .when(width >= 1030., |s| {
+                s.child(tiny(
+                    "desk-options",
+                    "Options",
+                    Action::Panel(Some(Panel::Options)),
+                    false,
+                    cx,
+                ))
+            })
+            .when(!bars.is_empty() && width >= 1030., |s| {
                 s.child(tiny("desk-report", "Report", Action::Report, false, cx))
             })
     }

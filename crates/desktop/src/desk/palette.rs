@@ -1,4 +1,5 @@
 //! Search never edits the chart: only Enter (or an explicit click) commits.
+use super::company::{Command, Section};
 use crate::{Action, Desk, Edit, Panel, Presets, store::Snapshot};
 use artha_portfolio::Book;
 use gpui::{Context, KeyDownEvent};
@@ -65,6 +66,18 @@ impl Palette {
                 self.picks.push(Pick::Command(title, shortcut, action))
             }
         };
+        if chart && !snapshot.bars.is_empty() {
+            add(
+                "Financials",
+                "F",
+                Action::Company(Command::Section(Section::Financials)),
+            );
+            add(
+                "Company news",
+                "N",
+                Action::Company(Command::Section(Section::News)),
+            );
+        }
         add(
             "Company filings",
             "Ctrl 4",
@@ -96,7 +109,7 @@ impl Palette {
                 add("Report preview", "Ctrl E", Action::Report);
             }
             if !demo {
-                add("Import price CSV", "Ctrl O", Action::Open);
+                add("Choose CSV for current view", "Ctrl O", Action::Open);
             }
         }
     }
@@ -161,6 +174,7 @@ impl Desk {
                 self.load(Edit::Locate(symbol), cx);
             }
             Pick::Compare(symbol) => {
+                self.controls.reader.open(Section::Overview);
                 self.controls.expanded = false;
                 self.view.peer = Some(symbol);
                 self.load(Edit::Browse, cx);
@@ -178,6 +192,9 @@ impl Desk {
         if cmd && k == "w" {
             return false;
         }
+        if chart && self.controls.palette.is_none() && self.company_key(event, cx) {
+            return true;
+        }
         let Some(menu) = self.controls.palette.as_mut() else {
             if (cmd && k == "k") || (!cmd && chart && !self.searching && matches!(k, "/" | "slash"))
             {
@@ -189,6 +206,7 @@ impl Desk {
                 return true;
             }
             if !cmd && chart && !self.searching && k == "x" && !event.is_held {
+                self.controls.reader.open(Section::Overview);
                 self.controls.expanded = !self.controls.expanded;
                 cx.notify();
                 return true;

@@ -1,13 +1,16 @@
 //! The workspace is rendered by GPUI, including the price and volume canvas.
 //! None of the figures, dates or source labels come from a network service.
 mod panels;
+mod workspace;
 use super::{
     Action, Desk,
     chart::{self, Plot, RANGES},
     store::{PAGE, Row},
 };
 use crate::research::Panel;
+use crate::workspace::Pane;
 use artha_domain::format_inr;
+use artha_portfolio::Book;
 use gpui::{
     Context, CursorStyle, Div, ExternalPaths, FontWeight, Window, div, prelude::*, px, relative,
     rgb,
@@ -170,13 +173,15 @@ impl Desk {
                 ))
                 .child(label("Artha", 26., INK).font_family(SERIF));
         let group = self.explorer.panel;
+        let ledger = matches!(self.pane, Some(Pane::Ledger(_)));
+        let chart = group.is_none() && self.pane.is_none();
         let navigation = row()
             .gap_1()
             .child(button(
                 "chart-tab",
                 "Chart",
                 Action::Panel(None),
-                choice(group.is_none()),
+                choice(group.is_none() && !ledger),
                 cx,
             ))
             .child(button(
@@ -191,6 +196,13 @@ impl Desk {
                 "Research",
                 Action::Panel(Some(Panel::Filings)),
                 choice(group.is_some_and(|p| !p.market())),
+                cx,
+            ))
+            .child(button(
+                "book-tab",
+                "Portfolio",
+                Action::Book(Book::Portfolio),
+                choice(ledger),
                 cx,
             ));
         let source = if demo {
@@ -219,7 +231,7 @@ impl Desk {
             .child(
                 row()
                     .gap_2()
-                    .when(group.is_none(), |s| {
+                    .when(chart, |s| {
                         s.child(button(
                             "reload",
                             "Reload",
@@ -239,7 +251,7 @@ impl Desk {
                         },
                         cx,
                     ))
-                    .when(!demo && group.is_none(), |s| {
+                    .when(!demo && chart, |s| {
                         s.child(button(
                             "import",
                             "Open CSV",
@@ -725,6 +737,17 @@ impl Desk {
                         Action::Candles(false),
                         choice(!self.candles),
                         cx,
+                    ))
+                    .child(button(
+                        "report",
+                        "Report…",
+                        Action::Report,
+                        if self.loading {
+                            Tone::Disabled
+                        } else {
+                            Tone::Secondary
+                        },
+                        cx,
                     )),
             )
     }
@@ -980,6 +1003,21 @@ impl Desk {
                 .child(label(error, 12., DOWN).flex_1().truncate())
                 .child(label("Esc  Dismiss", 11., MUTED));
         }
+        if let Some(pane) = &self.pane {
+            let (label_text, keys) = match pane {
+                Pane::Ledger(_) => (
+                    "Read only   /   INR   /   Not live",
+                    "Tab   Change book      Enter   Read      ↑↓   Select      PgUp / PgDn   Page      Esc   Chart",
+                ),
+                Pane::Report(_) => (
+                    "Chart only   /   No portfolio data",
+                    "←→   Observation      Ctrl / Cmd + O   Choose path      Esc   Chart",
+                ),
+            };
+            return bar
+                .child(label(label_text, 12., MUTED).flex_1())
+                .child(label(keys, 11., MUTED));
+        }
         if self.presets.open {
             let status = if self.loading {
                 "Reading workspace…"
@@ -1044,7 +1082,9 @@ impl Render for Desk {
             .on_drop(cx.listener(Self::dropped))
             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(rgb(COPPER)))
             .child(self.header(cx))
-            .child(if let Some(panel) = self.explorer.panel {
+            .child(if let Some(pane) = &self.pane {
+                self.workspace_pane(pane, viewport.height.into(), cx)
+            } else if let Some(panel) = self.explorer.panel {
                 self.research_panel(panel, compact, viewport.height.into(), cx)
             } else {
                 div()

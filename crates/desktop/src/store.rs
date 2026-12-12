@@ -1,10 +1,14 @@
 //! A single SQLite owner off the window thread. Only one page and the selected
 //! history cross the UI boundary for charts. Research uses one bounded result.
 //! Sample and local workspaces never share a DB or chart presets.
-use crate::research::{Panel, Query, Sheet};
+use crate::{
+    evidence::{Observation, Preview, Summary},
+    research::{Panel, Query, Sheet},
+};
 use anyhow::{Context, Result, ensure};
 use artha_data::{DEMO_SOURCE, Database};
 use artha_domain::Bar;
+use artha_portfolio::Book;
 use artha_views::{SavedView, Views};
 use futures_channel::oneshot;
 use std::{
@@ -77,6 +81,13 @@ impl Snapshot {
 
 type Response = Result<Snapshot>;
 pub enum Job {
+    Summary(bool, Book, oneshot::Sender<Result<Option<Summary>>>),
+    Preview(
+        bool,
+        Box<Observation>,
+        oneshot::Sender<Result<Arc<Preview>>>,
+    ),
+    Export(Arc<Preview>, PathBuf, oneshot::Sender<Result<()>>),
     Chart(View, Edit, oneshot::Sender<Response>),
     Research(Query, oneshot::Sender<Result<Sheet>>),
     Presets(
@@ -96,6 +107,24 @@ pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
             let mut demo_views = None;
             for job in rx {
                 match job {
+                    Job::Summary(demo, book, reply) => {
+                        let result = (|| {
+                            let workspace = (!demo).then(|| workspace_path(&path)).transpose()?;
+                            let db =
+                                database(if demo { &mut sample } else { &mut local }, demo, &path)?;
+                            Summary::load(db, book, workspace.as_deref())
+                        })();
+                        let _ = reply.send(result);
+                    }
+                    Job::Preview(demo, observation, reply) => {
+                        let result =
+                            database(if demo { &mut sample } else { &mut local }, demo, &path)
+                                .and_then(|db| observation.preview(db));
+                        let _ = reply.send(result);
+                    }
+                    Job::Export(preview, destination, reply) => {
+                        let _ = reply.send(preview.export(&destination));
+                    }
                     Job::Chart(view, edit, reply) => {
                         let _ = reply.send(
                             database(
@@ -128,6 +157,10 @@ pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
     Ok(tx)
 }
 
+fn workspace_path(path: &Option<PathBuf>) -> Result<PathBuf> {
+    path.clone().map_or_else(artha_data::default_path, Ok)
+}
+
 fn presets(
     demo: bool,
     path: &Option<PathBuf>,
@@ -143,10 +176,7 @@ fn presets(
             .as_ref()
             .expect("initialized in-memory collection")
     } else {
-        let path = match path {
-            Some(path) => path.clone(),
-            None => artha_data::default_path()?,
-        };
+        let path = workspace_path(path)?;
         local = if save.is_some() {
             Views::open_for(&path)?
         } else {
@@ -178,10 +208,7 @@ fn database<'a>(
             db.load_demo()?;
             db
         } else {
-            Database::open(match path {
-                Some(p) => p.clone(),
-                None => artha_data::default_path()?,
-            })?
+            Database::open(workspace_path(path)?)?
         });
     }
     Ok(slot.as_ref().expect("database was initialized"))

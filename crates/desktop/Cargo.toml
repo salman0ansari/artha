@@ -14,6 +14,8 @@ artha-overview = { path = "../overview" }
 artha-research = { path = "../research" }
 artha-derivatives = { path = "../derivatives" }
 artha-views = { path = "../views" }
+artha-portfolio = { path = "../portfolio" }
+artha-report = { path = "../report" }
 tempfile = "3"
 gpui = { version = "0.2.2", default-features = false, features = ["wayland", "x11", "windows-manifest"] }
 futures-channel = "0.3"

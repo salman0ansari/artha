@@ -479,6 +479,9 @@ impl Desk {
             (true, "o") => Some(Action::Open),
             (true, "r") => Some(Action::Refresh),
             (true, "l") => Some(Action::Lab(lab::Command::Open)),
+            (true, "b") => Some(Action::Lab(lab::Command::Basket(
+                lab::basket::Command::Open,
+            ))),
             (true, "0") => Some(Action::Panel(Some(Panel::Crypto))),
             (true, "1") => Some(Action::Panel(None)),
             (true, "2") => Some(Action::Panel(Some(Panel::Movers))),

@@ -92,6 +92,11 @@ impl Snapshot {
 
 type Response = Result<Snapshot>;
 pub enum Job {
+    Basket(
+        bool,
+        Box<crate::lab::basket::Request>,
+        oneshot::Sender<Result<Arc<crate::lab::Outcome>>>,
+    ),
     SpotReplay(
         Box<crate::lab::SpotRequest>,
         oneshot::Sender<Result<Arc<crate::lab::Outcome>>>,
@@ -132,6 +137,13 @@ pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
             let mut demo_views = None;
             for job in rx {
                 match job {
+                    Job::Basket(demo, request, reply) => {
+                        let result =
+                            database(if demo { &mut sample } else { &mut local }, demo, &path)
+                                .and_then(|db| request.evaluate(db))
+                                .map(Arc::new);
+                        let _ = reply.send(result);
+                    }
                     Job::SpotReplay(request, reply) => {
                         let _ = reply.send(request.evaluate().map(Arc::new));
                     }

@@ -1074,6 +1074,14 @@ impl Desk {
                     "Read only   /   INR   /   No streaming",
                     "Ctrl / Cmd + A   Select all      Ctrl / Cmd + V   Paste      Enter   Fetch once      Esc   Chart",
                 ),
+                Pane::Lab(lab) if lab.basket.is_some() => (
+                    "Equities only  /  INR  /  No orders",
+                    if lab.editing.is_some() {
+                        "Tab   Next field     Enter   Apply     Esc   Leave input"
+                    } else {
+                        "↑↓   Stock    Space   Include    B   Benchmark    J/K   Rebalance    D   Ranks    P   End positions    T   Ledger"
+                    },
+                ),
                 Pane::Lab(lab) if lab.form.spot.is_some() => (
                     "Spot only  /  UTC  /  No FX or orders",
                     if lab.editing.is_some() {

@@ -59,6 +59,8 @@ fn curves(out: Arc<Outcome>, selected: usize, hit: chart::Hit) -> impl IntoEleme
             }
             let mut curve = PathBuilder::stroke(px(1.9));
             let mut benchmark = PathBuilder::stroke(px(1.45));
+            let named = out.report.named();
+            let mut reference = PathBuilder::stroke(px(1.35));
             let mut drawdown = PathBuilder::stroke(px(1.4));
             let mut loss = PathBuilder::fill();
             let mut prior_x = 1.;
@@ -81,10 +83,16 @@ fn curves(out: Arc<Outcome>, selected: usize, hit: chart::Hit) -> impl IntoEleme
                     loss.move_to(pt(x, y2));
                     curve.move_to(strategy);
                     benchmark.move_to(passive);
+                    if let Some(n) = named {
+                        reference.move_to(pt(x, equity(n.result.equity[i].equity)));
+                    }
                     drawdown.move_to(down);
                 } else {
                     curve.line_to(strategy);
                     benchmark.line_to(passive);
+                    if let Some(n) = named {
+                        reference.line_to(pt(x, equity(n.result.equity[i].equity)));
+                    }
                     drawdown.line_to(down);
                 }
                 loss.line_to(down);
@@ -95,26 +103,54 @@ fn curves(out: Arc<Outcome>, selected: usize, hit: chart::Hit) -> impl IntoEleme
             if let Ok(area) = loss.build() {
                 window.paint_path(area, gpui::rgba(0xb4435038));
             }
+            if named.is_some()
+                && let Ok(p) = reference.build()
+            {
+                window.paint_path(p, rgb(LILAC));
+            }
             for (shape, color) in [(benchmark, BLUE), (curve, COPPER), (drawdown, DOWN)] {
                 if let Ok(path) = shape.build() {
                     window.paint_path(path, rgb(color));
                 }
             }
             if out.fills.len() <= 150 {
-                for (&index, t) in out.fills.iter().zip(&gain.trades) {
-                    let color = if t.side == Side::Buy { UP } else { DOWN };
-                    rect(
-                        window,
-                        x(index) - 2.5,
-                        equity(gain.equity[index].equity) - 2.5,
-                        5.,
-                        5.,
-                        color,
-                    );
+                // A rebalance may both sell and buy on the same open. Draw
+                // both sides instead of hiding the first behind the last.
+                let mut offset = 0;
+                for group in out.fills.chunk_by(|a, b| a == b) {
+                    let index = group[0];
+                    let trades = &gain.trades[offset..offset + group.len()];
+                    offset += group.len();
+                    let buy = trades.iter().any(|t| t.side == Side::Buy);
+                    let sell = trades.iter().any(|t| t.side == Side::Sell);
+                    let y = equity(gain.equity[index].equity) - 2.5;
+                    if buy && sell {
+                        rect(window, x(index) - 3., y, 3., 5., DOWN);
+                        rect(window, x(index), y, 3., 5., UP);
+                    } else {
+                        rect(
+                            window,
+                            x(index) - 2.5,
+                            y,
+                            5.,
+                            5.,
+                            if buy { UP } else { DOWN },
+                        );
+                    }
                 }
             }
             let probe = x(selected);
             rect(window, probe, y0, 1., y3 - y0, 0x807463);
+            if let Some(n) = named {
+                rect(
+                    window,
+                    probe - 3.,
+                    equity(n.result.equity[selected].equity) - 3.,
+                    6.,
+                    6.,
+                    LILAC,
+                );
+            }
             for (value, ink) in [
                 (equity(hold.equity[selected].equity), BLUE),
                 (equity(gain.equity[selected].equity), COPPER),
@@ -146,22 +182,59 @@ impl Desk {
             .child(number(&mark.date, 11., INK))
             .child(spacer())
             .child(number(format!("Model {}", unit.cash(mark.equity)), 12., COPPER).truncate())
-            .child(number(format!("Hold {}", unit.cash(passive.equity)), 12., BLUE).truncate())
+            .child(
+                number(
+                    format!(
+                        "{} {}",
+                        if report.basket.is_some() {
+                            "Eq hold"
+                        } else {
+                            "Hold"
+                        },
+                        unit.cash(passive.equity)
+                    ),
+                    12.,
+                    BLUE,
+                )
+                .truncate(),
+            )
+            .when_some(report.named(), |s, n| {
+                s.child(
+                    number(
+                        format!(
+                            "{} {}",
+                            key(&n.instrument),
+                            unit.cash(n.result.equity[at].equity)
+                        ),
+                        12.,
+                        LILAC,
+                    )
+                    .truncate(),
+                )
+            })
             .child(rule())
             .child(number(
                 format!("DD {}", decline(out.drawdown[at])),
                 12.,
                 DOWN,
             ))
-            .when(width >= 885., |s| {
-                s.child(rule())
-                    .child(caption(format!(
-                        "{} {}",
-                        unit.quantity(mark.quantity),
-                        unit.base()
-                    )))
-                    .child(caption(format!("Cash {}", unit.cash(mark.cash))))
-            });
+            .when(
+                width
+                    >= if report.named().is_some() {
+                        1010.
+                    } else {
+                        885.
+                    },
+                |s| {
+                    s.child(rule())
+                        .child(caption(format!(
+                            "{} {}",
+                            unit.quantity(mark.quantity),
+                            unit.base()
+                        )))
+                        .child(caption(format!("Cash {}", unit.cash(mark.cash))))
+                },
+            );
         let axis = col()
             .w(px(102.))
             .pl_2()

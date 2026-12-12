@@ -1,5 +1,6 @@
 //! Historical, local-only strategy lab. Editing invalidates prior results
 //! immediately. No execution path leads to an order, file write or network.
+pub mod basket;
 mod bundles;
 mod model;
 mod report;
@@ -20,6 +21,8 @@ pub const MODELS_PER_PAGE: usize = 12;
 pub enum Command {
     Open,
     BackToSpot,
+    Basket(basket::Command),
+    Fill(usize),
     Run,
     Browse,
     PreviewPath,
@@ -37,6 +40,8 @@ pub enum Command {
 
 pub struct Lab {
     pub models: Vec<Strategy>,
+    pub basket: Option<basket::Selection>,
+    pub fill_index: Option<usize>,
     pub library: Option<Library>,
     pub path: Option<String>,
     pub selected: usize,
@@ -57,6 +62,8 @@ impl Lab {
         let form = Form::new(symbol, models[selected]);
         Self {
             models,
+            basket: None,
+            fill_index: None,
             library: None,
             path: None,
             selected,
@@ -73,12 +80,18 @@ impl Lab {
 
     pub fn clear(&mut self) {
         self.outcome = None;
+        self.fill_index = None;
+        if let Some(state) = &mut self.basket {
+            state.page = 0;
+        }
         self.cursor = 0;
         self.hover = None;
     }
 
     fn finish(&mut self, outcome: Arc<Outcome>) {
-        self.form.fields[model::SYMBOL].value = outcome.report.instrument.clone();
+        if self.basket.is_none() {
+            self.form.fields[model::SYMBOL].value = outcome.report.instrument.clone();
+        }
         if self.form.fields[model::FROM].value.is_empty() {
             self.form.fields[model::FROM].value = outcome.report.first_date.clone()
         }
@@ -95,6 +108,10 @@ impl Lab {
     pub fn tape_index(&self, output: &Outcome) -> usize {
         if self.daily {
             self.cursor
+        } else if let Some(index) = self.fill_index
+            && output.fills.get(index) == Some(&self.cursor)
+        {
+            index
         } else {
             output
                 .fills
@@ -130,7 +147,9 @@ impl Lab {
         if self.daily {
             self.cursor = target.min(out.report.bars - 1);
         } else if count > 0 {
-            self.cursor = out.fills[target.min(count - 1)];
+            let index = target.min(count - 1);
+            self.cursor = out.fills[index];
+            self.fill_index = Some(index);
         }
         self.hover = None;
     }
@@ -155,6 +174,10 @@ impl Desk {
         lab.clear();
         if let Some(library) = &mut lab.library {
             library.trials.remove(&lab.selected);
+        }
+        if lab.basket.is_some() {
+            self.evaluate_basket(cx);
+            return;
         }
         if lab.form.spot.is_some() {
             let request = match SpotRequest::from_form(&lab.form) {
@@ -202,8 +225,13 @@ impl Desk {
         if self.loading || self.picking {
             return;
         }
+        if matches!(cmd, Command::Basket(basket::Command::Open)) {
+            self.open_basket(cx);
+            return;
+        }
         if matches!(cmd, Command::Open) {
-            if matches!(&self.pane, Some(Pane::Lab(lab)) if lab.form.spot.is_none()) {
+            if matches!(&self.pane, Some(Pane::Lab(lab)) if lab.form.spot.is_none() && lab.basket.is_none())
+            {
                 return;
             }
             self.presets = Presets::default();
@@ -232,6 +260,18 @@ impl Desk {
         self.error = None;
         match cmd {
             Command::Open => (),
+            Command::Basket(action) => {
+                self.error = lab.select_basket(action).err().map(|e| e.to_string());
+            }
+            Command::Fill(index) => {
+                if let Some(out) = &lab.outcome
+                    && let Some(&at) = out.fills.get(index)
+                {
+                    lab.cursor = at;
+                    lab.fill_index = Some(index);
+                    lab.hover = None;
+                }
+            }
             Command::BackToSpot => {
                 if lab.form.spot.is_some() {
                     self.pane = None;
@@ -248,13 +288,16 @@ impl Desk {
             Command::Review => lab.clear(),
             Command::Builtins(copy) => lab.unload(copy),
             Command::Strategy(index) => {
+                if lab.basket.is_some() {
+                    return;
+                }
                 lab.choose(index);
                 if self.view.demo {
                     self.run_lab(cx);
                 }
             }
             Command::Symbol(back) => {
-                if lab.form.spot.is_some() {
+                if lab.form.spot.is_some() || lab.basket.is_some() {
                     return;
                 }
                 let names = &self.data.inventory;
@@ -287,6 +330,7 @@ impl Desk {
                 lab.replace = true;
                 // Keep keyboard editing visible in short windows.
                 lab.scroll.scroll_to_item(match index {
+                    model::SYMBOL if lab.basket.is_some() => 1,
                     model::SYMBOL => 2,
                     model::FROM | model::THROUGH => 3,
                     i if i >= lab.form.settings() => 5,
@@ -296,10 +340,17 @@ impl Desk {
             Command::Observation(index) => {
                 if let Some(data) = &lab.outcome {
                     lab.cursor = index.min(data.report.bars - 1);
+                    lab.fill_index = None;
+                    if let Some(state) = &mut lab.basket {
+                        state.page = 0;
+                    }
                     lab.hover = None;
                 }
             }
             Command::Tape(daily) => {
+                if let Some(state) = &mut lab.basket {
+                    state.tape = basket::Tape::Ledger;
+                }
                 lab.daily = daily;
             }
             Command::Page(back) => lab.move_page(back),
@@ -318,6 +369,19 @@ impl Desk {
         let k = &e.keystroke;
         let cmd = k.modifiers.control || k.modifiers.platform;
         let key = k.key.as_str();
+        if let Some(state) = &lab.basket
+            && let Some(action) = state.key(key, cmd, k.modifiers.shift, lab.editing)
+        {
+            if !e.is_held
+                || !matches!(
+                    action,
+                    Command::Basket(basket::Command::Toggle(_) | basket::Command::Compare(_))
+                )
+            {
+                self.lab_command(action, cx);
+            }
+            return;
+        }
         let action = match (cmd, key) {
             (false, "enter") if lab.library.is_some() => {
                 lab.editing = None;
@@ -362,12 +426,18 @@ impl Desk {
                     }
                     _ => return,
                 }
-                lab.invalidate_window();
+                let filter = lab.basket.is_some() && index == 0;
+                if !filter {
+                    lab.invalidate_window();
+                }
                 self.error = lab
                     .form
                     .edit(index, lab.replace, input.as_deref())
                     .err()
                     .map(|e| format!("{e:#}"));
+                if filter {
+                    lab.refresh_filter();
+                }
                 lab.replace = false;
                 cx.notify();
                 return;

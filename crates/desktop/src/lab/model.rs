@@ -224,10 +224,7 @@ impl Form {
             .with_context(|| format!("{} must be a whole number.", self.fields[index].label))
     }
 
-    pub fn experiment(&self) -> Result<Experiment> {
-        ensure!(self.spot.is_none(), "Spot history is not stock history.");
-        let symbol = normalize_instrument(&self.fields[SYMBOL].value)?;
-        let (from, through) = self.bounds()?;
+    pub(super) fn execution(&self) -> Result<SimulationConfig> {
         let config = SimulationConfig {
             initial_cash_paise: parse_inr(&self.fields[3].value).context("Initial cash")?,
             allocation_bps: self.bps(4)?,
@@ -235,6 +232,14 @@ impl Form {
             slippage_bps: self.bps(6)?,
         };
         config.validate()?;
+        Ok(config)
+    }
+
+    pub fn experiment(&self) -> Result<Experiment> {
+        ensure!(self.spot.is_none(), "Spot history is not stock history.");
+        let symbol = normalize_instrument(&self.fields[SYMBOL].value)?;
+        let (from, through) = self.bounds()?;
+        let config = self.execution()?;
         Ok(Experiment {
             symbol,
             from,
@@ -315,6 +320,14 @@ impl Outcome {
             !series.is_empty() && series.len() == hold.len(),
             "Unaligned equity histories."
         );
+        let named = report.named().map(|n| &n.result.equity);
+        if let Some(extra) = named {
+            ensure!(
+                extra.len() == series.len()
+                    && series.iter().zip(extra).all(|(a, b)| a.date == b.date),
+                "Named benchmark date mismatch."
+            );
+        }
         let mut peak = report.initial;
         let (mut low, mut high) = (peak, peak);
         let mut drawdown = Vec::with_capacity(series.len());
@@ -325,6 +338,12 @@ impl Outcome {
             low = low.min(value).min(benchmark.equity);
             high = high.max(value).max(benchmark.equity);
             drawdown.push(100. * (peak - value) as f64 / peak as f64);
+        }
+        if let Some(extra) = named {
+            for point in extra {
+                low = low.min(point.equity);
+                high = high.max(point.equity);
+            }
         }
         let fills = report
             .result
@@ -338,7 +357,7 @@ impl Outcome {
             })
             .collect::<Result<Vec<_>>>()?;
         // Bound the number of GPUI vertices, not the backtest. Preserve both
-        // equity curves' extrema and each bucket's worst drawdown in order.
+        // equity and benchmark extrema and each bucket's worst drawdown in order.
         let n = series.len();
         let mut path = vec![0];
         let bucket = n.div_ceil(700);
@@ -348,7 +367,7 @@ impl Outcome {
                 path.extend(group);
                 continue;
             }
-            let mut indices = [
+            let mut indices = vec![
                 group.clone().min_by_key(|i| series[*i].equity).unwrap(),
                 group.clone().max_by_key(|i| series[*i].equity).unwrap(),
                 group.clone().min_by_key(|i| hold[*i].equity).unwrap(),
@@ -358,9 +377,14 @@ impl Outcome {
                     .min_by(|a, b| drawdown[*a].total_cmp(&drawdown[*b]))
                     .unwrap(),
                 group
+                    .clone()
                     .max_by(|a, b| drawdown[*a].total_cmp(&drawdown[*b]))
                     .unwrap(),
             ];
+            if let Some(extra) = named {
+                indices.push(group.clone().min_by_key(|i| extra[*i].equity).unwrap());
+                indices.push(group.max_by_key(|i| extra[*i].equity).unwrap());
+            }
             indices.sort_unstable();
             path.extend(indices);
         }
@@ -462,7 +486,11 @@ mod tests {
                 allocation_bps: 7500,
             }
         );
-        assert_eq!(r.strategy, Strategy::SmaCross { fast: 3, slow: 12 });
+        assert_eq!(
+            form.experiment()?.strategy,
+            Strategy::SmaCross { fast: 3, slow: 12 }
+        );
+        assert_eq!(r.model, "SMA Cross");
         assert!(r.buy_and_hold.fees > 0 && r.buy_and_hold.slippage > 0);
         form.edit(FROM, true, Some("2025-04-28"))?;
         assert!(

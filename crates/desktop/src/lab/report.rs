@@ -1,16 +1,14 @@
-//! Read-only chart/ledger projection. Both engines complete their accounting
+//! Read-only chart/ledger projection. The engines complete their accounting
 //! before this layer. Equities retain integer paise and whole shares. Crypto
 //! retains the engine's 1e-8 atoms for every quote price and base quantity.
 //! No FX, conversion to stock bars or rounding through floating point.
 use anyhow::{Result, ensure};
-use artha_analytics::{
-    Side,
-    strategies::{self, Strategy},
-};
+use artha_analytics::{Side, strategies};
 use artha_crypto::backtest as spot;
 
 pub enum Unit {
     Equity,
+    Basket,
     Spot {
         base: String,
         quote: String,
@@ -22,7 +20,7 @@ pub enum Unit {
 impl Unit {
     pub fn quote(&self) -> &str {
         match self {
-            Self::Equity => "INR",
+            Self::Equity | Self::Basket => "INR",
             Self::Spot { quote, .. } => quote,
         }
     }
@@ -30,6 +28,7 @@ impl Unit {
     pub fn base(&self) -> &str {
         match self {
             Self::Equity => "shares",
+            Self::Basket => "positions",
             Self::Spot { base, .. } => base,
         }
     }
@@ -49,7 +48,7 @@ impl Unit {
 
     fn quote_step(&self) -> u128 {
         match self {
-            Self::Equity => 1,
+            Self::Equity | Self::Basket => 1,
             Self::Spot { decimals, .. } => 10_u128.pow(8 - u32::from(*decimals)),
         }
     }
@@ -71,21 +70,21 @@ impl Unit {
 
     pub fn cash(&self, n: u128) -> String {
         match self {
-            Self::Equity => Self::fixed(n, 2),
+            Self::Equity | Self::Basket => Self::fixed(n, 2),
             Self::Spot { decimals, .. } => Self::fixed(n / self.quote_step(), *decimals),
         }
     }
 
     pub fn price(&self, n: u128) -> String {
         match self {
-            Self::Equity => Self::fixed(n, 2),
+            Self::Equity | Self::Basket => Self::fixed(n, 2),
             Self::Spot { .. } => crate::desk::crypto::atoms(n),
         }
     }
 
     pub fn quantity(&self, n: u128) -> String {
         match self {
-            Self::Equity => n.to_string(),
+            Self::Equity | Self::Basket => n.to_string(),
             Self::Spot { .. } => crate::desk::crypto::atoms(n),
         }
     }
@@ -94,7 +93,8 @@ impl Unit {
 pub struct Report {
     pub instrument: String,
     pub unit: Unit,
-    pub strategy: Strategy,
+    pub model: String,
+    pub basket: Option<super::basket::Details>,
     pub initial: u128,
     pub first_date: String,
     pub last_date: String,
@@ -113,15 +113,20 @@ pub struct Ledger {
     pub return_pct: f64,
     pub max_drawdown_pct: f64,
     pub exposure_pct: f64,
-    pub closed_trades: usize,
-    pub winning_trades: usize,
+    pub round_trips: Option<RoundTrips>,
     pub skipped_entries: usize,
-    pub pending_side: Option<Side>,
     pub trades: Vec<Fill>,
     pub equity: Vec<Mark>,
 }
 
+pub struct RoundTrips {
+    pub closed: usize,
+    pub winning: usize,
+    pub pending: Option<Side>,
+}
+
 pub struct Fill {
+    pub instrument: Option<String>,
     pub signal_date: String,
     pub date: String,
     pub side: Side,
@@ -139,11 +144,16 @@ pub struct Mark {
 }
 
 impl Report {
+    pub fn named(&self) -> Option<&super::basket::Named> {
+        self.basket.as_ref()?.named.as_ref()
+    }
+
     pub fn equity(r: strategies::SimulationReport) -> Result<Self> {
         Ok(Self {
             instrument: r.instrument,
             unit: Unit::Equity,
-            strategy: r.strategy,
+            model: super::title(r.strategy),
+            basket: None,
             initial: r.config.initial_cash_paise.try_into()?,
             first_date: r.first_date,
             last_date: r.last_date,
@@ -161,7 +171,8 @@ impl Report {
         );
         Ok(Self {
             instrument: r.instrument,
-            strategy: r.strategy,
+            model: super::title(r.strategy),
+            basket: None,
             unit: Unit::Spot {
                 base: r.base,
                 quote: r.quote,
@@ -190,15 +201,18 @@ impl Ledger {
             return_pct: r.return_pct,
             max_drawdown_pct: r.max_drawdown_pct,
             exposure_pct: r.exposure_pct,
-            closed_trades: r.closed_trades,
-            winning_trades: r.winning_trades,
+            round_trips: Some(RoundTrips {
+                closed: r.closed_trades,
+                winning: r.winning_trades,
+                pending: r.pending_side,
+            }),
             skipped_entries: r.skipped_entries,
-            pending_side: r.pending_side,
             trades: r
                 .trades
                 .into_iter()
                 .map(|t| {
                     Ok(Fill {
+                        instrument: None,
                         signal_date: t.signal_date,
                         date: t.date,
                         side: t.side,
@@ -234,14 +248,17 @@ impl Ledger {
             return_pct: r.return_pct,
             max_drawdown_pct: r.max_drawdown_pct,
             exposure_pct: r.exposure_pct,
-            closed_trades: r.closed_trades,
-            winning_trades: r.winning_trades,
+            round_trips: Some(RoundTrips {
+                closed: r.closed_trades,
+                winning: r.winning_trades,
+                pending: r.pending_side,
+            }),
             skipped_entries: r.skipped_entries,
-            pending_side: r.pending_side,
             trades: r
                 .trades
                 .into_iter()
                 .map(|t| Fill {
+                    instrument: None,
                     signal_date: t.signal_date,
                     date: t.date,
                     side: t.side,

@@ -14,6 +14,7 @@ From the repository root, run `cargo run --locked -p artha-desktop -- --demo` fo
 | 7 | Portfolio | Read the existing manual book after explicit confirmation. |
 | 8 | Paper | Read the separate hypothetical book after explicit confirmation. |
 | L | Strategy Lab | Use authorized daily history from the local workspace for a hypothetical replay. |
+| B | Strategy Lab → Basket replay | Select two or more NSE/BSE stocks with matching eligible sessions and an optional benchmark. |
 | E | Chart → Report | Preview the chosen observation, then explicitly export a new Markdown file. |
 
 In Market and Research, **Choose CSV**, Ctrl/Cmd+O or a single dropped CSV selects a read-only source for that panel. It does not import bars. Use local UTF-8 inputs (8 MiB / 50,000 rows maximum). Only the Desk accepts price imports. The selected file is reread on Apply and when returning to a complete panel. Validated filing and calendar inputs are also reread on desk selection or refresh, never when moving the crosshair. Clear the panel source to unlink it. Panel inputs stay in memory; switching between demo and local mode clears them.
@@ -37,6 +38,16 @@ Press **Ctrl/Cmd+L** to start with the Desk's selected stock. The demo replays s
 - Review the parameters, starting INR and allocation, fee and adverse slippage per fill (100 basis points = 1%). Default fees and slippage are zero. Signals use completed closes; fills are at the next observed open with whole shares. The buy-and-hold comparison uses the same dates, sizing and costs. A position at the end is marked at the closing price, not sold. Taxes, exchange charges and corporate actions are not inferred.
 - The chart shows both equity curves and the strategy's decline from peak equity. Hover for values, click to pin, step with ←/→ or Home/End, or select a table row. **T** switches between fills and daily marks. Page Up/Down moves between pages. Large histories are reduced only for drawing; the ledger and calculations keep all observations.
 - These are hypothetical results, not orders or forecasts. Use only data you have permission to simulate. The crypto viewer is separate.
+
+### Replay a stock basket
+
+Press **Ctrl/Cmd+B** or choose **Basket** from the single-stock Lab. The synthetic example selects four invented equities. Local mode starts with only the current stock, if any, and waits for **Run**. No account, subscription, quote connection or paper book is required.
+
+- Press **Ctrl/Cmd+F** to filter the stock list. Use ↑/↓ and Space, or click, to include or remove members. Enter in the filter toggles the highlighted name. **Only selected** narrows the list, not the experiment. **B** or **Compare** adds or removes an optional single-stock benchmark without changing membership. Choose at least two members and up to 64 distinct instruments, including any external benchmark.
+- Choose **1** for equal weighting or **2** to rank raw closing returns over the lookback and target the top N. N must be smaller than the basket. Rebalance intervals count observed sessions. Enter runs the chosen model with whole shares, INR capital, allocation and per-fill costs. A final signal without a next open remains unfilled.
+- The same SQLite snapshot checks all selected histories (up to 100,000 observations total) for simulation eligibility **before** slicing dates, including the optional benchmark. Every instrument must then have exactly the same observed sessions inside the window. No silent date intersection, missing-price fill, historical membership inference or corporate-action adjustment. The chosen universe stays fixed, so consider selection and survivorship bias.
+- Compare against an initial equal-weight buy-and-hold basket and, optionally, the named hold. Both start at the same first eligible open after warm-up, with identical cost and allocation assumptions. The excess figures are differences in percentage points. The equity curves and drawdown use actual observed closes.
+- **D** shows the ranking, targets and actual whole shares for the latest scheduled decision up to the pinned date. **J/K** step between decision dates. The buy budget is the permitted cash for additional purchases after any sells and cost cap, not the total target. **P** shows the final holdings, even if the pinned date is earlier. **T** switches between fills and daily marks. Page Up/Down moves through the current table. **Ctrl/Cmd+L** returns to a single stock. Crypto and JSON recipes are separate from basket replay.
 
 ### Test a JSON recipe bundle
 

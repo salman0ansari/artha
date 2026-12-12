@@ -29,3 +29,17 @@ Only use data you have permission to process. Keep private exports out of the re
 For example, [Kraken's archive format](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data) uses headerless UNIX-time OHLC, base volume and trade count. Trade count is not volume. The [REST format](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) includes a still-forming last candle; exclude it. Public availability does not grant redistribution rights. Check [the provider's applicable terms](https://www.kraken.com/legal/global-terms), particularly restrictions on automation, redistribution and commercial use.
 
 Run `cargo test --locked -p artha-crypto` from the workspace root.
+
+## Fractional daily simulation
+
+`artha_crypto::backtest::simulate` uses the shared daily strategy signals, but keeps a separate spot account. For example, the synthetic `DEMO:BTC/INR@1d` series can run with ₹10,000, a 0.00000001 BTC lot, two INR settlement decimals, 10 bps fees, 15 bps slippage and 100% allocation. These are example assumptions, not venue rules.
+
+- Choose a positive **base lot**, the **quote asset**, starting cash and settlement precision (0–8 places, exactly 2 for INR). The cash must match that precision. A BTC/USDT test needs USDT cash. A BTC/INR test needs INR cash. No conversion takes place.
+- Decisions use completed UTC days and can fill only at the next **observed** open. A gap stays visible and can delay a fill. Lookbacks count observations. Buy only when flat and exit the entire position on a sell. A final signal stays pending. The last close values any open position without a synthetic sale.
+- Apply adverse slippage to the open, rounding buys up and sells down to the next 10⁻⁸ price increment when necessary. Round the cash budget down to the configured settlement unit. Buy the largest lot multiple that fits this budget **including** the entry fee. Skip unaffordable entries.
+- Round purchase notionals up, sale proceeds and closing marks down, and each fee up to the quote settlement unit. A computed zero fill price or zero sale notional stops the simulation. Reported slippage is the difference from no-slippage settlement for that same quantity. It is already reflected in the account.
+- The benchmark decides to buy at the first close. It uses the same next-open convention, costs, sizing and final mark. The report includes both equity paths, signed excess return in percentage points, maximum close-to-peak drawdown, exposure, round trips and pending decisions. JSON cash, price and quantity values are decimal strings.
+
+The replay cap is 50,000 daily bars. Each input price must fit a positive signed 64-bit count of 10⁻⁸ price increments. Base volume, lot and position use unsigned 64-bit counts of 10⁻⁸ base units. Cash, turnover, fees and equity use unsigned 64-bit counts of the settlement unit. Arithmetic checks range rather than saturating or wrapping. Unsupported precision or range is an error.
+
+This is a historical model. It assumes an available fill at the adjusted open, without modeling liquidity, taxes, exchange restrictions, partial fills or latency. It neither creates orders nor estimates future performance.

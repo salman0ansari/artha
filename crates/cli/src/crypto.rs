@@ -1,6 +1,11 @@
 use crate::Output;
 use anyhow::{Context, Result, ensure};
-use artha_crypto::{DEMO_CSV, Series, load_csv, read_csv};
+use artha_analytics::strategies::RecipeBundle;
+use artha_crypto::{
+    DEMO_CSV, Series,
+    backtest::{SimulationConfig, simulate},
+    load_csv, read_csv,
+};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
@@ -25,8 +30,45 @@ impl Input {
     }
 }
 
+#[derive(Args)]
+pub struct Replay {
+    /// Exact 1d venue/pair key, e.g. DEMO:BTC/INR@1d.
+    key: String,
+    #[command(flatten)]
+    input: Input,
+    #[arg(long)]
+    from: Option<String>,
+    #[arg(long)]
+    through: Option<String>,
+    /// Explicit declarative strategy bundle and recipe.
+    #[arg(long)]
+    plugin: PathBuf,
+    #[arg(long)]
+    strategy: String,
+    /// Starting quote-asset cash, as an exact decimal.
+    #[arg(long)]
+    cash: String,
+    /// Must match the series' quote asset. No FX conversion.
+    #[arg(long)]
+    quote: String,
+    /// Quote settlement decimals, e.g. two for rupees.
+    #[arg(long)]
+    quote_decimals: u8,
+    /// Smallest assumed order in base units, e.g. 0.00000001 BTC.
+    #[arg(long)]
+    lot: String,
+    #[arg(long, default_value_t = 10_000)]
+    allocation_bps: u32,
+    #[arg(long, default_value_t = 10)]
+    fee_bps: u32,
+    #[arg(long, default_value_t = 15)]
+    slippage_bps: u32,
+}
+
 #[derive(Subcommand)]
 pub enum Crypto {
+    /// Simulate a daily crypto strategy with explicit quote cash and fractional lots.
+    Replay(Replay),
     /// Discover exact venue/pair/interval keys and observed coverage.
     List {
         #[command(flatten)]
@@ -50,6 +92,65 @@ pub enum Crypto {
 
 pub fn run(command: Crypto, out: &Output) -> Result<()> {
     match command {
+        Crypto::Replay(args) => {
+            let recipe = RecipeBundle::read(&args.plugin)?;
+            let algorithm = recipe
+                .strategies
+                .iter()
+                .find(|r| r.id == args.strategy)
+                .context("unknown strategy recipe ID")?
+                .strategy;
+            let series = args
+                .input
+                .series(out)?
+                .into_iter()
+                .find(|s| s.key() == args.key)
+                .context("unknown exact crypto series key")?
+                .window(args.from.as_deref(), args.through.as_deref())?;
+            let config = SimulationConfig {
+                initial_cash: args.cash.parse()?,
+                quote_asset: args.quote,
+                quote_decimals: args.quote_decimals,
+                lot_size: args.lot.parse()?,
+                allocation_bps: args.allocation_bps,
+                fee_bps: args.fee_bps,
+                slippage_bps: args.slippage_bps,
+            };
+            let report = simulate(&series, algorithm, &config)?;
+            out.show(&report, |o| {
+                writeln!(
+                    o,
+                    "{} / {} / {} to {}",
+                    report.instrument,
+                    report.strategy.name(),
+                    report.first_date,
+                    report.last_date
+                )?;
+                writeln!(
+                    o,
+                    "Ending {} {} / quantity {} {} / fees {} {}",
+                    report.result.ending_equity,
+                    report.quote,
+                    report.result.ending_quantity,
+                    report.base,
+                    report.result.fees,
+                    report.quote
+                )?;
+                writeln!(
+                    o,
+                    "{:+.2}% return / {:.2}% drawdown / {:+.2} pp vs buy and hold",
+                    report.result.return_pct,
+                    report.result.max_drawdown_pct,
+                    report.excess_return_pp
+                )?;
+                writeln!(
+                    o,
+                    "{} missing within window / simulated, no orders",
+                    report.missing_intervals
+                )
+            })
+        }
+
         Crypto::List { input } => {
             let series = input.series(out)?;
             let coverage: Vec<_> = series

@@ -195,6 +195,7 @@ name = "artha-crypto"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "artha-analytics",
  "chrono",
  "serde",
  "serde_json",

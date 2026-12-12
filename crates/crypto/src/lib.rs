@@ -3,6 +3,7 @@
 //! A quote is the number of quote units per one base unit. A volume is a
 //! quantity of base units. No FX, session, lot or exchange assumptions are
 //! inferred. No remote calls, accounts, orders or stock workspace writes.
+pub mod backtest;
 mod csv;
 mod decimal;
 
@@ -85,24 +86,50 @@ impl Series {
         })
     }
 
+    fn validate_daily(&self) -> Result<()> {
+        let (base, quote) = identity(&self.venue, &self.pair)?;
+        ensure!(
+            base == self.base && quote == self.quote,
+            "inconsistent base or quote asset"
+        );
+        ensure!(
+            self.interval == "1d",
+            "requires 1d UTC candles; no interval conversion"
+        );
+        ensure!(
+            !self.source.trim().is_empty(),
+            "missing crypto source label"
+        );
+        ensure!(!self.bars.is_empty(), "no crypto candles");
+        let mut previous = None;
+        let mut missing = 0;
+        for bar in &self.bars {
+            let epoch = timestamp(&bar.start_utc)?;
+            ensure!(epoch == bar.epoch_seconds, "inconsistent UTC timestamp");
+            let gap = bar.check(86_400, previous)?;
+            ensure!(bar.missing_before == gap, "inconsistent candle gap");
+            missing += gap;
+            previous = Some(epoch);
+        }
+        ensure!(
+            missing == self.missing_intervals,
+            "inconsistent series gap count"
+        );
+        Ok(())
+    }
+
     /// Exact adapter only: UTC calendar-day bars already quoted in INR, with
     /// all prices representable in integer paise. Preserve observations and
     /// encode volume as base atoms, not whole coins. Not an NSE/BSE Bar.
     pub fn inr_daily(&self) -> Result<Vec<InrCandle>> {
-        let (base, quote) = identity(&self.venue, &self.pair)?;
+        self.validate_daily()?;
         ensure!(
-            base == self.base && quote == self.quote && quote == "INR" && self.interval == "1d",
-            "requires a 1d series quoted in INR; no currency or interval conversion"
+            self.quote == "INR",
+            "requires INR prices; no currency conversion"
         );
-        ensure!(!self.bars.is_empty(), "no crypto candles");
-        let mut previous = None;
         self.bars
             .iter()
             .map(|bar| {
-                let epoch = timestamp(&bar.start_utc)?;
-                ensure!(epoch == bar.epoch_seconds, "inconsistent UTC timestamp");
-                bar.check(86_400, previous)?;
-                previous = Some(epoch);
                 Ok(InrCandle {
                     date: bar.start_utc[..10].to_owned(),
                     open_paise: bar.open.inr_paise()?,

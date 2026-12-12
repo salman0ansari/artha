@@ -138,7 +138,7 @@ impl Desk {
             );
         };
         let marks = &summary.marks;
-        let missing = summary.missing + summary.stale;
+        let missing = summary.missing + summary.stale + summary.withheld;
         let n = marks.positions.len();
         let metrics = [
             ("Cash", Some(summary.cash), INK),
@@ -182,7 +182,7 @@ impl Desk {
                         .truncate(),
                     )
             }));
-        let caption = format!(
+        let mut caption = format!(
             "Last ledger entry  {}     ·     Net deposits  ₹{}     ·     {} of {} marked     ·     {} missing     ·     {} stale",
             summary.last_date.as_deref().unwrap_or("—"),
             format_inr(summary.deposits),
@@ -191,6 +191,12 @@ impl Desk {
             summary.missing,
             summary.stale
         );
+        if summary.withheld > 0 {
+            caption.push_str(&format!(
+                "     ·     {} withheld from simulation",
+                summary.withheld
+            ));
+        }
         body = body
             .child(values)
             .child(note(caption, if missing == 0 { MUTED } else { COPPER }).flex_none());

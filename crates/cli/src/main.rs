@@ -38,6 +38,18 @@ enum Command {
     Path,
     /// Import a local daily OHLCV CSV in one transaction.
     Import { file: PathBuf },
+    /// Report how much dated market data is actually in the local workspace.
+    Coverage {
+        /// Include only observations up to this ISO date (inclusive).
+        #[arg(long)]
+        as_of: Option<String>,
+        /// Include every watchlist member, even those without history.
+        #[arg(long)]
+        watchlist: Option<String>,
+        /// Maximum rows to print; aggregate totals always describe the full scope.
+        #[arg(long, default_value_t = 100)]
+        limit: u16,
+    },
     /// List instruments with imported bars.
     Instruments,
     /// Show the last available local bar, not a live quote.
@@ -290,6 +302,63 @@ fn run(cli: Cli) -> Result<()> {
                 )
             })
         }
+        Command::Coverage {
+            as_of,
+            watchlist,
+            limit,
+        } => {
+            let report = db.coverage(as_of.as_deref(), watchlist.as_deref(), limit)?;
+            output.show(&report, |o| {
+                writeln!(
+                    o,
+                    "{} instruments · {} stored instrument-sessions",
+                    report.instruments, report.sessions
+                )?;
+                writeln!(
+                    o,
+                    "Latest stored session: {}",
+                    report.latest_stored_session.as_deref().unwrap_or("none")
+                )?;
+                writeln!(
+                    o,
+                    "{} at that session · {} behind it · {} without history",
+                    report.at_latest_stored_session,
+                    report.behind_latest_stored_session,
+                    report.missing_history
+                )?;
+                for row in &report.rows {
+                    writeln!(
+                        o,
+                        "{}  {}  {} sessions  {}",
+                        row.instrument,
+                        row.last_observation.as_deref().unwrap_or("—"),
+                        row.sessions,
+                        row.status.label()
+                    )?;
+                    if !row.latest_sources.is_empty() {
+                        writeln!(
+                            o,
+                            "  {}{}",
+                            row.latest_sources.join(" · "),
+                            if row.latest_sources_truncated {
+                                " · more"
+                            } else {
+                                ""
+                            }
+                        )?;
+                    }
+                }
+                if (report.rows.len() as u64) < report.instruments {
+                    writeln!(
+                        o,
+                        "Showing {} of {} instruments.",
+                        report.rows.len(),
+                        report.instruments
+                    )?;
+                }
+                Ok(())
+            })
+        }
         Command::Instruments => {
             let values = db.instruments()?;
             output.show(&values, |o| {
@@ -434,7 +503,12 @@ fn run(cli: Cli) -> Result<()> {
                 fee_bps,
                 slippage_bps,
             };
-            let report = backtest(&find_bars(&db, &instrument)?, &config)?;
+            let history = db.simulation_history(&instrument)?;
+            anyhow::ensure!(
+                !history.is_empty(),
+                "no local price history for {instrument}"
+            );
+            let report = backtest(&history, &config)?;
             output.show(&report, |o| {
                 writeln!(
                     o,

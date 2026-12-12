@@ -256,3 +256,92 @@ fn named_chart_view_reads_do_not_create_and_save_never_clobbers() {
     ok(artha(&market, &["view", "delete", "Opening bell"]));
     assert!(!market.exists());
 }
+
+#[test]
+fn coverage_is_local_bounded_and_labels_last_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("not-created.sqlite3");
+    let r = json(artha(
+        &path,
+        &[
+            "--demo",
+            "--json",
+            "coverage",
+            "--as-of",
+            "2025-02-03",
+            "--limit",
+            "1",
+        ],
+    ));
+    assert_eq!(r["synthetic_demo"], true);
+    assert_eq!(r["data"]["as_of"], "2025-02-03");
+    assert!(r["data"]["instruments"].as_u64().unwrap() > 1);
+    assert_eq!(r["data"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(r["data"]["rows"][0]["latest_sources"][0], "Synthetic demo");
+    assert!(!path.exists());
+}
+
+#[test]
+fn udiff_is_local_inspect_first_and_research_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("udiff.sqlite3");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../sources/tests/fixtures/synthetic-nse-udiff.csv");
+    let file = fixture.to_str().unwrap();
+    let info = json(artha(&db, &["--json", "source", "nse-udiff", file]));
+    assert_eq!(info["data"]["snapshot"]["trade_date"], "2025-01-02");
+    assert_eq!(info["data"]["snapshot"]["rows"][0]["close_paise"], 10125);
+    assert!(info["data"]["import"].is_null());
+    assert!(!db.exists());
+
+    let imported = json(artha(
+        &db,
+        &["--json", "source", "nse-udiff", file, "--import"],
+    ));
+    assert_eq!(imported["data"]["import"]["inserted"], 2);
+    let replay = json(artha(
+        &db,
+        &["--json", "source", "nse-udiff", file, "--import"],
+    ));
+    assert_eq!(replay["data"]["import"]["duplicates"], 2);
+    let quote = json(artha(&db, &["--json", "quote", "NSE:ALPHA"]));
+    assert_eq!(quote["data"]["bar"]["close_paise"], 10125);
+    assert!(
+        quote["data"]["sources"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("nse-udiff-local:")
+    );
+    let strategy = artha(&db, &["backtest", "NSE:ALPHA"]);
+    assert!(!strategy.status.success());
+    assert!(String::from_utf8_lossy(&strategy.stderr).contains("not available for simulation"));
+
+    ok(artha(
+        &db,
+        &["ledger", "--book", "paper", "deposit", "2025-01-01", "1000"],
+    ));
+    ok(artha(
+        &db,
+        &[
+            "ledger",
+            "--book",
+            "paper",
+            "buy",
+            "2025-01-02",
+            "NSE:ALPHA",
+            "1",
+            "100",
+        ],
+    ));
+    let paper = json(artha(&db, &["--json", "ledger", "--book", "paper", "mark"]));
+    assert_eq!(paper["data"]["withheld_from_simulation"][0], "NSE:ALPHA");
+    assert!(paper["data"]["market_value_paise"].is_null());
+
+    ok(artha(&db, &["ledger", "deposit", "2025-01-01", "1000"]));
+    ok(artha(
+        &db,
+        &["ledger", "buy", "2025-01-02", "NSE:ALPHA", "1", "100"],
+    ));
+    let portfolio = json(artha(&db, &["--json", "ledger", "mark"]));
+    assert_eq!(portfolio["data"]["market_value_paise"], 10125);
+}

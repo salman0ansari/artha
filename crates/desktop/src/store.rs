@@ -1,5 +1,6 @@
-//! A single SQLite owner off the window thread. Only one page and the selected
-//! history cross the UI boundary for charts. Research uses one bounded result.
+//! A single SQLite owner off the window thread. The launcher gets instrument
+//! keys only. Charts get one selected history, one page of short close series,
+//! an optional comparison and bounded filings / calendar excerpts.
 //! Sample and local workspaces never share a DB or chart presets.
 use crate::{
     evidence::{Observation, Preview, Summary},
@@ -31,6 +32,8 @@ pub struct View {
     pub watched: bool,
     pub query: String,
     pub index: usize,
+    pub peer: Option<String>,
+    pub links: Arc<crate::desk::Links>,
 }
 
 pub enum Edit {
@@ -38,11 +41,15 @@ pub enum Edit {
     Toggle(String, bool),
     Import(PathBuf),
     Recall(SavedView),
+    Locate(String),
 }
 
 #[derive(Default)]
 pub struct Snapshot {
     pub page: Vec<Row>,
+    pub inventory: Vec<String>,
+    pub peer: Option<(String, Vec<crate::desk::Close>)>,
+    pub brief: crate::desk::Brief,
     pub at: usize,
     pub matched: usize,
     pub total: usize,
@@ -60,6 +67,7 @@ pub struct Row {
     pub close: Option<i64>,
     pub change: Option<f64>,
     pub trend: Vec<i64>,
+    pub closes: Vec<crate::desk::Close>,
 }
 
 impl Snapshot {
@@ -216,8 +224,10 @@ fn database<'a>(
 
 fn read(db: &Database, view: &View, edit: Edit) -> Response {
     let mut snapshot = Snapshot::default();
+    let mut locate = None;
     match edit {
         Edit::Browse => {}
+        Edit::Locate(symbol) => locate = Some(symbol),
         Edit::Recall(target) => {
             target.validate()?;
             snapshot.recalled = Some(target);
@@ -244,13 +254,18 @@ fn read(db: &Database, view: &View, edit: Edit) -> Response {
     }
     let watch: HashSet<_> = db.watchlist(WATCH)?.into_iter().collect();
     snapshot.watched = watch.len();
-    let mut names = db.instruments()?;
-    snapshot.total = names.len();
-    if view.watched && snapshot.recalled.is_none() {
-        // A watchlist may contain symbols before their prices are imported.
-        names = watch.iter().cloned().collect();
-    }
-    if snapshot.recalled.is_none() {
+    snapshot.inventory = db.instruments()?;
+    snapshot.total = snapshot.inventory.len();
+    let target = locate
+        .as_ref()
+        .or_else(|| snapshot.recalled.as_ref().map(|v| &v.instrument));
+    // A watchlist may contain symbols before their prices are imported.
+    let mut names: Vec<_> = if view.watched && target.is_none() {
+        watch.iter().collect()
+    } else {
+        snapshot.inventory.iter().collect()
+    };
+    if target.is_none() {
         names.retain(|s| s.contains(&view.query));
     }
     names.sort_by(|a, b| {
@@ -259,20 +274,21 @@ fn read(db: &Database, view: &View, edit: Edit) -> Response {
             .then(a.cmp(b))
     });
     snapshot.matched = names.len();
-    snapshot.at = if let Some(target) = &snapshot.recalled {
+    snapshot.at = if let Some(target) = target {
         names
             .iter()
-            .position(|name| name == &target.instrument)
-            .with_context(|| format!("No local bars for {}; chart unchanged", target.instrument))?
+            .position(|name| *name == target)
+            .with_context(|| format!("No local bars for {target}; chart unchanged"))?
     } else {
         view.index.min(names.len().saturating_sub(1))
     };
     let start = snapshot.at / PAGE * PAGE;
     for (i, symbol) in names.into_iter().enumerate().skip(start).take(PAGE) {
+        let symbol = symbol.clone();
         let bars = if snapshot.at == i {
             db.bars(&symbol)?
         } else {
-            db.recent_bars(&symbol, TREND)?
+            db.recent_bars(&symbol, crate::desk::TAIL)?
         };
         let close = bars.last().map(|b| b.close_paise);
         let change = bars
@@ -282,7 +298,9 @@ fn read(db: &Database, view: &View, edit: Edit) -> Response {
             .iter()
             .map(|b| b.close_paise)
             .collect();
+        let closes = crate::desk::closes(&bars);
         if snapshot.at == i {
+            snapshot.brief = view.links.brief(view.demo, &symbol);
             snapshot.indicators = artha_analytics::indicators(&bars)?.into();
             snapshot.bars = bars.into();
             snapshot.sources = db.sources(&symbol)?;
@@ -293,7 +311,12 @@ fn read(db: &Database, view: &View, edit: Edit) -> Response {
             close,
             change,
             trend,
+            closes,
         });
+    }
+    if let Some(peer) = &view.peer {
+        let values = db.recent_bars(peer, crate::desk::TAIL)?;
+        snapshot.peer = Some((peer.clone(), crate::desk::closes(&values)));
     }
     Ok(snapshot)
 }
@@ -301,6 +324,40 @@ fn read(db: &Database, view: &View, edit: Edit) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launcher_escapes_the_filter_and_can_compare_beyond_the_page() {
+        let db = Database::memory().unwrap();
+        let row = artha_domain::Bar {
+            instrument: "NSE:TEST".into(),
+            date: "2025-04-02".into(),
+            open_paise: 100,
+            high_paise: 100,
+            low_paise: 100,
+            close_paise: 100,
+            volume: 1,
+        };
+        let bars: Vec<_> = (0..12)
+            .map(|n| Bar {
+                instrument: format!("NSE:SYMBOL{n:02}"),
+                ..row.clone()
+            })
+            .collect();
+        db.import_bars(&bars, "local fixture").unwrap();
+        let view = View {
+            query: "SYMBOL00".into(),
+            peer: Some("NSE:SYMBOL01".into()),
+            ..Default::default()
+        };
+        let filtered = read(&db, &view, Edit::Browse).unwrap();
+        assert_eq!(filtered.page.len(), 1);
+        assert_eq!(filtered.inventory.len(), 12);
+        let selected = read(&db, &view, Edit::Locate("NSE:SYMBOL11".into())).unwrap();
+        assert_eq!(selected.selected().unwrap().symbol, "NSE:SYMBOL11");
+        assert_eq!(selected.comparison().unwrap().0, "NSE:SYMBOL01");
+        assert_eq!(selected.comparison().unwrap().1.len(), 1);
+        assert!(read(&db, &view, Edit::Locate("NSE:SYMBOL".into())).is_err());
+    }
 
     #[test]
     fn presets_are_insert_only_isolated_and_not_created_on_browse() {
@@ -346,6 +403,7 @@ mod tests {
             watched: true,
             query: "ALPHA".into(),
             index: 42,
+            ..Default::default()
         };
         let target = SavedView::new("focus", "NSE:GAMMA", 20, ChartStyle::Line).unwrap();
         let result = read(&db, &view, Edit::Recall(target.clone())).unwrap();

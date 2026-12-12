@@ -111,14 +111,14 @@ impl Field {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Form {
     pub path: Option<PathBuf>,
     values: [String; 5],
 }
 
 impl Form {
-    fn initial(panel: Panel, demo: bool, symbol: &str, close_date: &str) -> Self {
+    pub(crate) fn initial(panel: Panel, demo: bool, symbol: &str, close_date: &str) -> Self {
         use Field::*;
         let mut form = Self::default();
         if demo {
@@ -137,6 +137,10 @@ impl Form {
             form.values[AsOf as usize] = close_date.into();
         }
         form
+    }
+
+    pub(crate) fn link_symbol(&mut self, symbol: &str) {
+        self.values[Field::Instrument as usize] = symbol.to_owned();
     }
 
     pub fn value(&self, field: Field) -> &str {
@@ -263,6 +267,7 @@ impl Query {
 /// Results are invalidated on edits, so old numbers cannot pick up new labels.
 #[derive(Default)]
 pub struct Explorer {
+    pub links: crate::desk::Links,
     pub panel: Option<Panel>,
     forms: [Option<Form>; 5],
     pub sheet: Option<Sheet>,
@@ -274,12 +279,17 @@ pub struct Explorer {
 
 impl Explorer {
     pub fn enter(&mut self, panel: Option<Panel>, demo: bool, symbol: &str, date: &str) {
+        let from_desk = self.panel.is_none();
         self.panel = panel;
         self.clear();
         self.field = None;
         self.members = false;
         if let Some(p) = panel {
-            self.forms[p as usize].get_or_insert_with(|| Form::initial(p, demo, symbol, date));
+            let form =
+                self.forms[p as usize].get_or_insert_with(|| Form::initial(p, demo, symbol, date));
+            if from_desk && !symbol.is_empty() && p.fields().contains(&Field::Instrument) {
+                form.link_symbol(symbol);
+            }
         }
     }
 
@@ -300,7 +310,20 @@ impl Explorer {
         self.at = 0;
     }
 
+    // Only successfully validated forms may become desk sources. Choosing
+    // another file (including Clear) first removes the old association.
+    pub fn link_result(&mut self, valid: bool) {
+        let form = valid.then(|| self.form().clone());
+        match self.panel {
+            Some(Panel::Filings) => self.links.filings = form,
+            Some(Panel::Calendar) => self.links.calendar = form,
+            _ => return,
+        }
+        self.links.revision = self.links.revision.wrapping_add(1);
+    }
+
     pub fn choose(&mut self, path: Option<PathBuf>) {
+        self.link_result(false);
         self.clear();
         self.field = None;
         self.form_mut().path = path;

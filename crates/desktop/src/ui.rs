@@ -1,5 +1,6 @@
 //! The workspace is rendered by GPUI, including the price and volume canvas.
 //! The optional Quotes tab is separate from local charts and ledger marks.
+mod desk;
 mod panels;
 #[cfg(feature = "upstox")]
 mod quotes;
@@ -18,18 +19,18 @@ use gpui::{
     rgb,
 };
 
-pub const COPPER: u32 = 0xeeb17a;
-pub const UP: u32 = 0x64c6a0;
-pub const DOWN: u32 = 0xed8079;
-pub const GRID: u32 = 0x292826;
-const BASE: u32 = 0x141413;
-const PANEL: u32 = 0x191918;
-const EDGE: u32 = 0x34322f;
-const INK: u32 = 0xf3eee5;
-const MUTED: u32 = 0xafa99f;
-const QUIET: u32 = 0x948f87;
-const TINT: u32 = 0x332920;
-const MA: u32 = 0x92a9cb;
+pub const COPPER: u32 = 0xffb55c;
+pub const UP: u32 = 0x39d5ab;
+pub const DOWN: u32 = 0xff777d;
+pub const GRID: u32 = 0x1f2b38;
+const BASE: u32 = 0x0b1119;
+const PANEL: u32 = 0x101925;
+const EDGE: u32 = 0x2b3949;
+const INK: u32 = 0xe2ebf5;
+const MUTED: u32 = 0xb1c1d1;
+const QUIET: u32 = 0x8da2b8;
+const TINT: u32 = 0x342b22;
+const MA: u32 = 0x7fbaff;
 const SERIF: &str = if cfg!(target_os = "linux") {
     "DejaVu Serif"
 } else {
@@ -129,7 +130,7 @@ fn button(
         .justify_center()
         .h(px(29.))
         .px(px(10.))
-        .rounded(px(5.))
+        .rounded(px(3.))
         .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
@@ -147,7 +148,7 @@ fn button(
         Tone::Active => control
             .bg(rgb(TINT))
             .text_color(rgb(COPPER))
-            .hover(|s| s.bg(rgb(0x463529))),
+            .hover(|s| s.bg(rgb(0x453829))),
         Tone::Quiet => control
             .text_color(rgb(MUTED))
             .hover(|s| s.bg(rgb(EDGE)).text_color(rgb(INK))),
@@ -164,16 +165,16 @@ fn choice(selected: bool) -> Tone {
 }
 
 impl Desk {
-    fn header(&self, cx: &Context<Self>) -> Div {
+    fn header(&self, width: f32, cx: &Context<Self>) -> Div {
         let demo = self.view.demo;
         let busy = self.loading || self.picking;
         let brand =
             row()
                 .gap_3()
                 .child(row().gap(px(3.)).items_end().children(
-                    [10., 22., 16., 27.].map(|h| div().w(px(4.)).h(px(h)).bg(rgb(COPPER))),
+                    [8., 18., 13., 21.].map(|h| div().w(px(4.)).h(px(h)).bg(rgb(COPPER))),
                 ))
-                .child(label("Artha", 26., INK).font_family(SERIF));
+                .child(label("ARTHA", 17., INK).font_weight(FontWeight::BOLD));
         let group = self.explorer.panel;
         let ledger = matches!(self.pane, Some(Pane::Ledger(_)));
         let chart = group.is_none() && self.pane.is_none();
@@ -181,7 +182,7 @@ impl Desk {
             .gap_1()
             .child(button(
                 "chart-tab",
-                "Chart",
+                "Desk",
                 Action::Panel(None),
                 choice(chart || matches!(self.pane, Some(Pane::Report(_)))),
                 cx,
@@ -235,25 +236,28 @@ impl Desk {
         let switch_busy = switch_busy || self.quote_gate.busy();
         row()
             .w_full()
-            .h(px(62.))
+            .h(px(46.))
             .flex_none()
-            .px_5()
+            .gap_3()
+            .px(px(12.))
             .bg(rgb(PANEL))
             .border_b_1()
             .border_color(rgb(EDGE))
             .justify_between()
-            .child(
-                row()
-                    .gap_4()
-                    .child(brand)
-                    .child(rule())
-                    .child(navigation)
-                    .child(rule())
-                    .child(label(source, 13., if demo { COPPER } else { MUTED })),
-            )
+            .child(row().gap_3().child(brand).child(rule()).child(navigation))
+            .child(self.launch_field(width, cx))
             .child(
                 row()
                     .gap_2()
+                    .child(
+                        label(
+                            source.to_uppercase(),
+                            11.,
+                            if demo { COPPER } else { MUTED },
+                        )
+                        .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(rule())
                     .when(chart, |s| {
                         s.child(button(
                             "reload",
@@ -317,7 +321,7 @@ impl Desk {
             .mx_4()
             .px_2()
             .gap_2()
-            .rounded(px(5.))
+            .rounded(px(3.))
             .bg(rgb(BASE))
             .border_1()
             .border_color(rgb(if editing { COPPER } else { EDGE }))
@@ -327,7 +331,7 @@ impl Desk {
                 s.child(button("clear", "Clear", Action::Clear, Tone::Quiet, cx))
             })
             .when(empty && !editing, |s| {
-                s.child(number("/", 12., MUTED).px_1())
+                s.child(number("Ctrl F", 11., MUTED).px_1())
             })
     }
 
@@ -561,7 +565,7 @@ impl Desk {
             .h_full()
             .px_2()
             .cursor(CursorStyle::IBeam)
-            .rounded(px(5.))
+            .rounded(px(3.))
             .bg(rgb(BASE))
             .border_1()
             .border_color(rgb(if menu.editing { COPPER } else { EDGE }))
@@ -1014,8 +1018,8 @@ impl Desk {
 
     fn footer(&self) -> Div {
         let bar = row()
-            .h(px(33.))
-            .px_5()
+            .h(px(29.))
+            .px_3()
             .gap_5()
             .flex_none()
             .border_t_1()
@@ -1080,11 +1084,20 @@ impl Desk {
         bar.child(label(status, 12., MUTED).flex_1().truncate())
             .children(
                 [
+                    ("/", "Commands"),
                     ("↑↓", "Select"),
                     ("←→", "Inspect"),
                     ("Space", "Watch"),
                     ("1–4", "Range"),
-                    ("C", "Chart"),
+                    ("P", "Compare"),
+                    (
+                        "X",
+                        if self.controls.expanded {
+                            "Desk"
+                        } else {
+                            "Expand"
+                        },
+                    ),
                 ]
                 .map(|(key, action)| {
                     row()
@@ -1109,11 +1122,14 @@ impl Render for Desk {
             .on_key_down(cx.listener(Self::key))
             .on_drop(cx.listener(Self::dropped))
             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(rgb(COPPER)))
-            .child(self.header(cx))
+            .relative()
+            .child(self.header(viewport.width.into(), cx))
             .child(if let Some(pane) = &self.pane {
                 self.workspace_pane(pane, viewport.height.into(), cx)
             } else if let Some(panel) = self.explorer.panel {
                 self.research_panel(panel, compact, viewport.height.into(), cx)
+            } else if !self.presets.open && !self.controls.expanded {
+                self.research_desk(viewport.width.into(), viewport.height.into(), cx)
             } else {
                 div()
                     .flex()
@@ -1123,6 +1139,9 @@ impl Render for Desk {
                     .child(self.detail(compact, cx))
             })
             .child(self.footer())
+            .when_some(self.controls.palette.as_ref(), |s, menu| {
+                s.child(self.launcher(menu, cx))
+            })
     }
 }
 

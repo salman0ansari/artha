@@ -18,9 +18,9 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Test offline crates
-        run: cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics
+        run: cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio --all-features
       - name: Lint
-        run: cargo clippy --locked -p artha -p artha-domain -p artha-data -p artha-analytics --all-targets -- -D warnings
+        run: cargo clippy --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio --all-features --all-targets -- -D warnings
 
   desktop-linux:
     runs-on: ubuntu-24.04

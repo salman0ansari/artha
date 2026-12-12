@@ -5,10 +5,16 @@ edition = "2024"
 publish = false
 description = "The local financial terminal for Indian markets"
 
+[features]
+upstox = ["artha-sources/upstox"]
+
 [dependencies]
 anyhow = "1"
 artha-domain = { path = "../domain" }
 artha-data = { path = "../data" }
+artha-sources = { path = "../sources" }
+artha-portfolio = { path = "../portfolio" }
+artha-research = { path = "../research" }
 artha-analytics = { path = "../analytics" }
 clap = { version = "4.6", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

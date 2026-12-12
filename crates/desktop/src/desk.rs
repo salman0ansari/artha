@@ -1,5 +1,6 @@
 //! Research-desk data. Only instrument keys, a page of short close series,
 //! one optional comparison and bounded research excerpts cross to GPUI.
+pub mod company;
 mod palette;
 pub use palette::{Palette, Pick};
 
@@ -16,6 +17,7 @@ pub const TAIL: usize = 251;
 pub struct Controls {
     pub palette: Option<Palette>,
     pub expanded: bool,
+    pub reader: company::Reader,
 }
 
 pub struct Close {

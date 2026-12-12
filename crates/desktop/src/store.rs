@@ -34,6 +34,7 @@ pub struct View {
     pub index: usize,
     pub peer: Option<String>,
     pub links: Arc<crate::desk::Links>,
+    pub company: Arc<crate::desk::company::Inputs>,
 }
 
 pub enum Edit {
@@ -50,6 +51,7 @@ pub struct Snapshot {
     pub inventory: Vec<String>,
     pub peer: Option<(String, Vec<crate::desk::Close>)>,
     pub brief: crate::desk::Brief,
+    pub company: crate::desk::company::Company,
     pub at: usize,
     pub matched: usize,
     pub total: usize,
@@ -301,6 +303,9 @@ fn read(db: &Database, view: &View, edit: Edit) -> Response {
         let closes = crate::desk::closes(&bars);
         if snapshot.at == i {
             snapshot.brief = view.links.brief(view.demo, &symbol);
+            if let Some(last) = bars.last() {
+                snapshot.company = view.company.read(view.demo, &symbol, &last.date);
+            }
             snapshot.indicators = artha_analytics::indicators(&bars)?.into();
             snapshot.bars = bars.into();
             snapshot.sources = db.sources(&symbol)?;

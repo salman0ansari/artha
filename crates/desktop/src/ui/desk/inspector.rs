@@ -134,7 +134,11 @@ impl Desk {
                     .child(momentum_line)
                     .child(histogram)
                     .child(self.filing_excerpt(height, cx))
-                    .child(self.calendar_excerpt(short, cx)),
+                    .child(if self.controls.reader.events {
+                        self.calendar_excerpt(short, cx)
+                    } else {
+                        self.news_digest(short, cx)
+                    }),
             )
     }
 
@@ -217,10 +221,7 @@ impl Desk {
     }
 
     fn calendar_excerpt(&self, short: bool, cx: &Context<Self>) -> Div {
-        let pane =
-            col()
-                .flex_none()
-                .child(panel_link("open-events", "Events", Panel::Calendar, cx));
+        let pane = col().flex_none().child(self.digest_tabs(cx));
         let (events, as_of) = match &self.data.brief.events {
             Excerpt::Unlinked => return pane.child(note("Open Calendar to link a local CSV.")),
             Excerpt::Failed(err) => return pane.child(note(err)),

@@ -47,6 +47,7 @@ struct Desk {
 
 #[derive(Clone, Copy)]
 enum Action {
+    Company(desk::company::Command),
     #[cfg(feature = "upstox")]
     Quotes,
     #[cfg(feature = "upstox")]
@@ -152,6 +153,7 @@ impl Desk {
                         }
                         this.data = data;
                         this.view.index = this.data.at;
+                        this.company_loaded();
                     }
                     Ok(Err(err)) => {
                         this.error = Some(format!("{err:#}"));
@@ -212,9 +214,17 @@ impl Desk {
             }
             return;
         }
+        if self.controls.reader.section != desk::company::Section::Overview {
+            self.company_file(Some(path), cx);
+            return;
+        }
         self.searching = false;
         self.presets = Presets::default();
-        self.view = View::default();
+        let company = self.view.company.clone();
+        self.view = View {
+            company,
+            ..Default::default()
+        };
         self.data = Snapshot::default();
         self.load(Edit::Import(path), cx);
     }
@@ -241,6 +251,7 @@ impl Desk {
             return;
         }
         match a {
+            Action::Company(command) => self.company_command(command, cx),
             #[cfg(feature = "upstox")]
             Action::Quotes if !self.loading && !self.view.demo => self.open_quotes(),
             #[cfg(feature = "upstox")]
@@ -298,6 +309,7 @@ impl Desk {
             Action::Recall(at) => self.recall(at, cx),
             Action::Panel(panel) if !self.loading => {
                 self.controls.expanded = false;
+                self.controls.reader.open(desk::company::Section::Overview);
                 self.pane = None;
                 self.presets = Presets::default();
                 self.searching = false;
@@ -332,7 +344,7 @@ impl Desk {
                     prompt: Some(
                         self.explorer
                             .panel
-                            .map_or("Import price CSV", Panel::prompt)
+                            .map_or(self.controls.reader.section.prompt(), Panel::prompt)
                             .into(),
                     ),
                 });
@@ -400,7 +412,7 @@ impl Desk {
                 self.view.index = index;
                 self.load(Edit::Browse, cx);
             }
-            Action::Refresh => self.load(Edit::Browse, cx),
+            Action::Refresh => self.reload_desk(cx),
             _ => return,
         }
         cx.notify();

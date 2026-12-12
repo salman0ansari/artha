@@ -15,6 +15,7 @@ pub struct Plot {
     bars: Arc<[Bar]>,
     studies: Arc<[Indicators]>,
     pub start: usize,
+    end: usize,
     pub low: i64,
     pub high: i64,
     pub change: Option<f64>,
@@ -24,15 +25,23 @@ pub struct Plot {
 
 impl Plot {
     pub fn new(data: &Snapshot, range: usize) -> Option<Self> {
-        let start = data.bars.len().saturating_sub(RANGES[range] + 1);
-        let series = &data.bars[start..];
+        Self::through(data, data.bars.len(), RANGES[range])
+    }
+
+    // End is exclusive. Clip prices, volume and the SMA range to the same
+    // historical endpoint; retain all earlier warmup observations.
+    pub fn through(data: &Snapshot, end: usize, sessions: usize) -> Option<Self> {
+        let start = end.saturating_sub(sessions.saturating_add(1));
+        let series = data.bars.get(start..end)?;
         let first = series.first()?;
         let last = series.last()?;
         let low = series.iter().map(|b| b.low_paise).min()?;
         let high = series.iter().map(|b| b.high_paise).max()?;
         let peak = series.iter().map(|b| b.volume).max()?.max(1);
         let (mut min, mut max) = (low as f64, high as f64);
-        for avg in data.indicators[start..]
+        for avg in data
+            .indicators
+            .get(start..end)?
             .iter()
             .filter_map(|i| i.sma_20_paise)
         {
@@ -48,6 +57,7 @@ impl Plot {
             bars: data.bars.clone(),
             studies: data.indicators.clone(),
             start,
+            end,
             low,
             high,
             change,
@@ -56,7 +66,7 @@ impl Plot {
         })
     }
     pub fn bars(&self) -> &[Bar] {
-        &self.bars[self.start..]
+        &self.bars[self.start..self.end]
     }
     pub fn ticks(&self) -> [i64; 5] {
         std::array::from_fn(|n| {
@@ -233,6 +243,14 @@ mod tests {
             (plot.change.unwrap() - plot.studies.last().unwrap().return_5_pct.unwrap()).abs()
                 < 1e-8
         );
+        let historical = Plot::through(&snap, 16, 5).unwrap();
+        assert_eq!(historical.bars(), &snap.bars[10..16]);
+        assert_eq!(
+            historical.peak,
+            snap.bars[10..16].iter().map(|b| b.volume).max().unwrap()
+        );
+        assert!(Plot::through(&snap, 0, 5).is_none());
+        assert!(Plot::through(&snap, snap.bars.len() + 1, 5).is_none());
         snap.bars = vec![snap.bars[0].clone()].into();
         assert!(Plot::new(&snap, 0).unwrap().change.is_none());
         assert!(Plot::new(&Snapshot::default(), 0).is_none());

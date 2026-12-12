@@ -122,6 +122,7 @@ impl Desk {
         self.candles = target.style == ChartStyle::Candles;
         self.view = View {
             demo: self.view.demo,
+            company: self.view.company.clone(),
             ..Default::default()
         };
         self.presets = Presets::default();

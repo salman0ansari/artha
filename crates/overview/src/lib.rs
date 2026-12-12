@@ -5,7 +5,9 @@
 
 mod input;
 mod market;
+mod movers;
 mod observations;
 
 pub use market::{Breadth, Overview, Row, Sector, SessionStatus, overview};
+pub use movers::{Mover, Movers, movers};
 pub use observations::{Observation, ObservationKind, observations};

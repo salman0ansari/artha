@@ -20,6 +20,13 @@ pub enum Market {
         #[arg(required = true, num_args = 1..)]
         peers: Vec<String>,
     },
+    /// Rank dated gainers, losers and active names, plus a sector heatmap.
+    Movers {
+        sectors: PathBuf,
+        as_of: String,
+        #[arg(long, default_value_t = 15)]
+        limit: usize,
+    },
     /// Compare mapped instruments on two observed sessions; no live feed.
     Overview { sectors: PathBuf, as_of: String },
     /// See authorized local macro and institutional observations already published.
@@ -44,6 +51,67 @@ pub enum Market {
 
 pub fn market(command: Market, db_path: Option<PathBuf>, out: &Output) -> Result<()> {
     match command {
+        Market::Movers {
+            sectors,
+            as_of,
+            limit,
+        } => {
+            validate_date(&as_of)?;
+            ensure!((1..=100).contains(&limit), "movers limit must be 1 to 100");
+            let db = open(db_path, out.demo)?;
+            let mut bars = Vec::new();
+            db.for_each_history(|history| {
+                let end = history.partition_point(|bar| bar.date <= as_of);
+                bars.extend_from_slice(&history[end.saturating_sub(2)..end]);
+                ensure!(
+                    bars.len() <= 1_000_000,
+                    "movers universe exceeds supported limit"
+                );
+                Ok(())
+            })?;
+            let result = artha_overview::movers(&bars, sectors, &as_of, limit)?;
+            out.show(&result, |o| {
+                writeln!(o, "{as_of} · dated closes, not live")?;
+                for (title, rows) in [
+                    ("Gainers", &result.gainers),
+                    ("Losers", &result.losers),
+                    ("Most active", &result.active),
+                ] {
+                    writeln!(o, "{title}")?;
+                    if rows.is_empty() {
+                        writeln!(o, "  No eligible rows.")?;
+                    }
+                    for row in rows {
+                        writeln!(
+                            o,
+                            "  {}. {} · {} · {:+.2}% · volume {}",
+                            row.rank, row.instrument, row.sector, row.return_pct, row.volume
+                        )?;
+                    }
+                }
+                writeln!(o, "Sector heatmap · equal-weight comparable rows")?;
+                for sector in &result.heatmap {
+                    let change = sector
+                        .breadth
+                        .equal_weight_return_pct
+                        .map_or_else(|| "unavailable".into(), |v| format!("{v:+.2}%"));
+                    writeln!(
+                        o,
+                        "  {} · {change} · {}/{} compared",
+                        sector.sector,
+                        sector.breadth.compared(),
+                        sector.breadth.total
+                    )?;
+                }
+                writeln!(
+                    o,
+                    "{} unavailable · {} unmapped",
+                    result.unavailable.len(),
+                    result.unmapped.len()
+                )
+            })
+        }
+
         Market::Compare {
             benchmark,
             from,

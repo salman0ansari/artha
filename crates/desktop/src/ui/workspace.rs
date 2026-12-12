@@ -29,6 +29,8 @@ fn profit(value: Option<i64>) -> u32 {
 impl Desk {
     pub(super) fn workspace_pane(&self, pane: &Pane, height: f32, cx: &Context<Self>) -> Div {
         match pane {
+            #[cfg(feature = "upstox")]
+            Pane::Quotes(view) => self.quote_panel(view, cx),
             Pane::Ledger(view) => self.ledger(view, page_size(height), cx),
             Pane::Report(view) => self.report(view, cx),
         }

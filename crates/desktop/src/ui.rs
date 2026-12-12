@@ -1,6 +1,8 @@
 //! The workspace is rendered by GPUI, including the price and volume canvas.
-//! None of the figures, dates or source labels come from a network service.
+//! The optional Quotes tab is separate from local charts and ledger marks.
 mod panels;
+#[cfg(feature = "upstox")]
+mod quotes;
 mod workspace;
 use super::{
     Action, Desk,
@@ -181,7 +183,7 @@ impl Desk {
                 "chart-tab",
                 "Chart",
                 Action::Panel(None),
-                choice(group.is_none() && !ledger),
+                choice(chart || matches!(self.pane, Some(Pane::Report(_)))),
                 cx,
             ))
             .child(button(
@@ -205,11 +207,32 @@ impl Desk {
                 choice(ledger),
                 cx,
             ));
+        #[cfg(feature = "upstox")]
+        let quotes = matches!(self.pane, Some(Pane::Quotes(_)));
+        #[cfg(feature = "upstox")]
+        let navigation = navigation.when(!demo, |s| {
+            s.child(button(
+                "quotes-tab",
+                "Quotes",
+                Action::Quotes,
+                choice(quotes),
+                cx,
+            ))
+        });
         let source = if demo {
             "Synthetic demo"
         } else {
             "Local  /  Not live"
         };
+        #[cfg(feature = "upstox")]
+        let source = if quotes {
+            "Upstox  /  Snapshot"
+        } else {
+            source
+        };
+        let switch_busy = busy;
+        #[cfg(feature = "upstox")]
+        let switch_busy = switch_busy || self.quote_gate.busy();
         row()
             .w_full()
             .h(px(62.))
@@ -244,7 +267,7 @@ impl Desk {
                         "switch",
                         if demo { "Use local data" } else { "Try demo" },
                         Action::Switch,
-                        if busy {
+                        if switch_busy {
                             Tone::Disabled
                         } else {
                             Tone::Secondary
@@ -1005,6 +1028,11 @@ impl Desk {
         }
         if let Some(pane) = &self.pane {
             let (label_text, keys) = match pane {
+                #[cfg(feature = "upstox")]
+                Pane::Quotes(_) => (
+                    "Read only   /   INR   /   No streaming",
+                    "Ctrl / Cmd + A   Select all      Ctrl / Cmd + V   Paste      Enter   Fetch once      Esc   Chart",
+                ),
                 Pane::Ledger(_) => (
                     "Read only   /   INR   /   Not live",
                     "Tab   Change book      Enter   Read      ↑↓   Select      PgUp / PgDn   Page      Esc   Chart",

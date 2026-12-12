@@ -1,0 +1,14 @@
+[package]
+name = "artha-local-notes"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Opt-in extractive research notes using a local-only Ollama server"
+
+[dependencies]
+artha-report = { path = "../report" }
+reqwest = { version = "0.12.28", default-features = false, features = ["blocking"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+thiserror = "2"

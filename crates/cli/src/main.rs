@@ -1,0 +1,384 @@
+use anyhow::{Context, Result, bail};
+use artha_analytics::{BacktestConfig, ScreenFilter, backtest, indicators, screen};
+use artha_data::{Database, default_path};
+use artha_domain::{Bar, format_inr, parse_inr};
+use clap::{Args, Parser, Subcommand};
+use serde::Serialize;
+use std::{
+    fs::File,
+    io::{self, Write},
+    path::PathBuf,
+};
+
+#[derive(Parser)]
+#[command(version, about = "Artha · local financial research for India")]
+struct Cli {
+    /// Local SQLite workspace (also ARTHA_DB).
+    #[arg(long, global = true, conflicts_with = "demo")]
+    db: Option<PathBuf>,
+    /// Read synthetic data in memory instead of opening a workspace.
+    #[arg(long, global = true)]
+    demo: bool,
+    /// Output machine-readable JSON.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Show the resolved workspace path without creating a file.
+    Path,
+    /// Import a local daily OHLCV CSV in one transaction.
+    Import { file: PathBuf },
+    /// List instruments with imported bars.
+    Instruments,
+    /// Show the last available local bar, not a live quote.
+    Quote { instrument: String },
+    /// Show recent local daily bars in date order.
+    Bars {
+        instrument: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// View and edit explicitly named local watchlists.
+    Watch {
+        #[command(subcommand)]
+        command: Watch,
+    },
+    /// Compute indicators from the instrument's local history.
+    Indicators { instrument: String },
+    /// Filter each instrument using its latest observed session.
+    Screen(ScreenArgs),
+    /// Run a long-only moving-average simulation. Does not send orders.
+    Backtest {
+        instrument: String,
+        #[arg(long, default_value_t = 5)]
+        fast: usize,
+        #[arg(long, default_value_t = 20)]
+        slow: usize,
+        /// Starting cash in INR, no more than two fractional digits.
+        #[arg(long, default_value = "10000.00")]
+        cash: String,
+        #[arg(long, default_value_t = 0)]
+        fee_bps: u32,
+        #[arg(long, default_value_t = 0)]
+        slippage_bps: u32,
+    },
+}
+
+#[derive(Args)]
+struct ScreenArgs {
+    #[arg(long)]
+    min_volume: Option<u64>,
+    #[arg(long, allow_negative_numbers = true)]
+    min_return_pct: Option<f64>,
+    #[arg(long, allow_negative_numbers = true)]
+    max_return_pct: Option<f64>,
+    #[arg(long)]
+    min_rsi: Option<f64>,
+    #[arg(long)]
+    max_rsi: Option<f64>,
+    #[arg(long)]
+    above_sma_20: bool,
+}
+
+#[derive(Subcommand)]
+enum Watch {
+    List,
+    Show { name: String },
+    Add { name: String, instrument: String },
+    Remove { name: String, instrument: String },
+}
+
+#[derive(Serialize)]
+struct Response<T> {
+    synthetic_demo: bool,
+    data: T,
+}
+
+struct Output {
+    json: bool,
+    demo: bool,
+}
+
+impl Output {
+    fn show(
+        &self,
+        data: impl Serialize,
+        human: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    ) -> Result<()> {
+        let mut out = io::stdout().lock();
+        if self.json {
+            serde_json::to_writer_pretty(
+                &mut out,
+                &Response {
+                    synthetic_demo: self.demo,
+                    data,
+                },
+            )?;
+            writeln!(out)?;
+        } else {
+            if self.demo {
+                writeln!(out, "Synthetic demo · not market data")?;
+            }
+            human(&mut out)?;
+        }
+        Ok(())
+    }
+}
+
+fn lines(out: &mut dyn Write, values: &[String], empty: &str) -> io::Result<()> {
+    if values.is_empty() {
+        writeln!(out, "{empty}")?;
+    }
+    for s in values {
+        writeln!(out, "{s}")?;
+    }
+    Ok(())
+}
+
+fn find_bars(db: &Database, instrument: &str) -> Result<Vec<Bar>> {
+    let bars = db.bars(instrument)?;
+    anyhow::ensure!(!bars.is_empty(), "no local price history for {instrument}");
+    Ok(bars)
+}
+
+fn print_bar(out: &mut dyn Write, bar: &Bar) -> io::Result<()> {
+    writeln!(
+        out,
+        "{}  {}  O {}  H {}  L {}  C {} INR  volume {}",
+        bar.instrument,
+        bar.date,
+        format_inr(bar.open_paise),
+        format_inr(bar.high_paise),
+        format_inr(bar.low_paise),
+        format_inr(bar.close_paise),
+        bar.volume
+    )
+}
+
+fn run(cli: Cli) -> Result<()> {
+    let output = Output {
+        json: cli.json,
+        demo: cli.demo,
+    };
+    if matches!(&cli.command, Command::Path) {
+        anyhow::ensure!(!cli.demo, "the in-memory demo has no workspace path");
+        let path = match cli.db {
+            Some(path) => path,
+            None => default_path()?,
+        };
+        return output.show(path.display().to_string(), |o| {
+            writeln!(o, "{}", path.display())
+        });
+    }
+    let is_mutation = matches!(
+        &cli.command,
+        Command::Import { .. }
+            | Command::Watch {
+                command: Watch::Add { .. } | Watch::Remove { .. }
+            }
+    );
+    if cli.demo && is_mutation {
+        bail!("the synthetic demo is read-only; use a separate workspace for changes");
+    }
+    let db = if cli.demo {
+        let db = Database::memory()?;
+        db.load_demo()?;
+        db
+    } else {
+        let path = match cli.db {
+            Some(path) => path,
+            None => default_path()?,
+        };
+        Database::open(path).context("could not open the local market workspace")?
+    };
+    match cli.command {
+        Command::Path => unreachable!("handled before opening the workspace"),
+        Command::Import { file } => {
+            let report = db.import_csv(
+                File::open(&file).with_context(|| format!("open {}", file.display()))?,
+            )?;
+            output.show(report, |o| {
+                writeln!(
+                    o,
+                    "{} inserted, {} already present",
+                    report.inserted, report.duplicates
+                )
+            })
+        }
+        Command::Instruments => {
+            let values = db.instruments()?;
+            output.show(&values, |o| {
+                lines(
+                    o,
+                    &values,
+                    "No local instruments. Import a CSV or try --demo.",
+                )
+            })
+        }
+        Command::Quote { instrument } => {
+            let bars = db.recent_bars(&instrument, 1)?;
+            let bar = bars
+                .last()
+                .with_context(|| format!("no local price history for {instrument}"))?;
+            let sources = db.bar_sources(&bar.instrument, &bar.date)?;
+            output.show(serde_json::json!({"bar": bar, "sources": sources}), |o| {
+                print_bar(o, bar)?;
+                lines(o, &sources, "No source recorded.")
+            })
+        }
+        Command::Bars { instrument, limit } => {
+            anyhow::ensure!(limit > 0, "--limit must be positive");
+            let bars = db.recent_bars(&instrument, limit)?;
+            anyhow::ensure!(!bars.is_empty(), "no local price history for {instrument}");
+            let recent = &bars;
+            output.show(recent, |o| {
+                for bar in recent {
+                    print_bar(o, bar)?;
+                }
+                Ok(())
+            })
+        }
+        Command::Watch { command } => match command {
+            Watch::List => {
+                let values = db.watchlists()?;
+                output.show(&values, |o| lines(o, &values, "No watchlists."))
+            }
+            Watch::Show { name } => {
+                let values = db.watchlist(&name)?;
+                output.show(&values, |o| {
+                    lines(o, &values, "No instruments in that watchlist.")
+                })
+            }
+            Watch::Add { name, instrument } => {
+                let changed = db.watch_add(&name, &instrument)?;
+                output.show(changed, |o| {
+                    writeln!(
+                        o,
+                        "{}",
+                        if changed {
+                            "Added."
+                        } else {
+                            "Already present."
+                        }
+                    )
+                })
+            }
+            Watch::Remove { name, instrument } => {
+                let changed = db.watch_remove(&name, &instrument)?;
+                output.show(changed, |o| {
+                    writeln!(o, "{}", if changed { "Removed." } else { "Not present." })
+                })
+            }
+        },
+        Command::Indicators { instrument } => {
+            let rows = indicators(&find_bars(&db, &instrument)?)?;
+            let last = rows.last().context("no indicators")?;
+            let metric =
+                |v: Option<f64>| v.map_or_else(|| "unavailable".to_owned(), |v| format!("{v:.2}"));
+            output.show(last, |o| {
+                writeln!(
+                    o,
+                    "{}  close {} INR",
+                    last.date,
+                    format_inr(last.close_paise)
+                )?;
+                writeln!(o, "1-session return (%)  {}", metric(last.return_1_pct))?;
+                writeln!(
+                    o,
+                    "SMA 20 (INR)          {}",
+                    metric(last.sma_20_paise.map(|x| x / 100.0))
+                )?;
+                writeln!(o, "RSI 14                {}", metric(last.rsi_14))?;
+                writeln!(
+                    o,
+                    "MACD (INR)            {}",
+                    metric(last.macd_paise.map(|x| x / 100.0))
+                )
+            })
+        }
+        Command::Screen(args) => {
+            let filter = ScreenFilter {
+                min_volume: args.min_volume,
+                min_return_pct: args.min_return_pct,
+                max_return_pct: args.max_return_pct,
+                min_rsi: args.min_rsi,
+                max_rsi: args.max_rsi,
+                above_sma_20: args.above_sma_20,
+            };
+            let mut rows = screen(&[], &filter)?;
+            db.for_each_history(|history| {
+                rows.extend(screen(history, &filter)?);
+                Ok(())
+            })?;
+            output.show(&rows, |o| {
+                if rows.is_empty() {
+                    writeln!(o, "No local instruments match.")?;
+                }
+                for row in &rows {
+                    writeln!(
+                        o,
+                        "{}  {}  close {} INR  volume {}",
+                        row.instrument,
+                        row.latest.date,
+                        format_inr(row.latest.close_paise),
+                        row.volume
+                    )?;
+                }
+                Ok(())
+            })
+        }
+        Command::Backtest {
+            instrument,
+            fast,
+            slow,
+            cash,
+            fee_bps,
+            slippage_bps,
+        } => {
+            let config = BacktestConfig {
+                fast,
+                slow,
+                initial_cash_paise: parse_inr(&cash)?,
+                fee_bps,
+                slippage_bps,
+            };
+            let report = backtest(&find_bars(&db, &instrument)?, &config)?;
+            output.show(&report, |o| {
+                writeln!(
+                    o,
+                    "{}  simulated only  {} filled trades",
+                    report.instrument,
+                    report.trades.len()
+                )?;
+                writeln!(
+                    o,
+                    "Ending equity {} INR  return {:.2}%  max drawdown {:.2}%",
+                    format_inr(report.ending_equity_paise),
+                    report.return_pct,
+                    report.max_drawdown_pct
+                )?;
+                if report.pending_side.is_some() {
+                    writeln!(o, "Final signal had no next observed open.")?;
+                }
+                Ok(())
+            })
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    if let Err(error) = run(Cli::parse()) {
+        if error
+            .downcast_ref::<io::Error>()
+            .is_some_and(|err| err.kind() == io::ErrorKind::BrokenPipe)
+        {
+            return Ok(());
+        }
+        return Err(error);
+    }
+    Ok(())
+}

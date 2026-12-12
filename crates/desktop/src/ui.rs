@@ -190,7 +190,7 @@ impl Desk {
             .child(button(
                 "market-tab",
                 "Market",
-                Action::Panel(Some(Panel::Breadth)),
+                Action::Panel(Some(Panel::Movers)),
                 choice(group.is_some_and(Panel::market)),
                 cx,
             ))
@@ -1080,6 +1080,20 @@ impl Desk {
                 MUTED,
             ));
         }
+        if let Some(panel) = self.explorer.panel
+            && matches!(panel, Panel::Movers | Panel::Calendar)
+        {
+            let keys = if self.explorer.field.is_some() || self.explorer.sheet.is_none() {
+                "Tab   Edit      Enter   Apply      Esc   Back"
+            } else if panel == Panel::Calendar {
+                "W   Watchlist     ←→   Kind     ↑↓   Event     G   Chart     Tab   Edit dates     Esc   Back"
+            } else {
+                "←→   List     ↑↓   Ticker     G   Chart     Tab   Edit date     Esc   Back"
+            };
+            return bar
+                .child(label("Read only   /   IST   /   Not live", 12., MUTED).flex_1())
+                .child(label(keys, 11., MUTED));
+        }
         if self.explorer.panel.is_some() {
             return bar.child(label("Read only   /   IST   /   Not live", 12., MUTED).flex_1())
                 .child(label("Tab   Edit      Enter   Apply      ↑↓   Inspect      PgUp / PgDn   Page      Esc   Back", 11., MUTED));
@@ -1153,7 +1167,11 @@ impl Render for Desk {
             .child(if let Some(pane) = &self.pane {
                 self.workspace_pane(pane, viewport.height.into(), cx)
             } else if let Some(panel) = self.explorer.panel {
-                self.research_panel(panel, compact, viewport.height.into(), cx)
+                if matches!(panel, Panel::Movers | Panel::Calendar) {
+                    self.board(panel, viewport.width.into(), viewport.height.into(), cx)
+                } else {
+                    self.research_panel(panel, compact, viewport.height.into(), cx)
+                }
             } else if !self.presets.open && !self.controls.expanded {
                 self.research_desk(viewport.width.into(), viewport.height.into(), cx)
             } else {

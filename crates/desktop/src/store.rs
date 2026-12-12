@@ -42,7 +42,7 @@ pub enum Edit {
     Toggle(String, bool),
     Import(PathBuf),
     Recall(SavedView),
-    Locate(String),
+    Locate(String, Option<String>),
 }
 
 #[derive(Default)]
@@ -53,6 +53,7 @@ pub struct Snapshot {
     pub brief: crate::desk::Brief,
     pub company: crate::desk::company::Company,
     pub at: usize,
+    pub inspect: Option<usize>,
     pub matched: usize,
     pub total: usize,
     pub watched: usize,
@@ -146,7 +147,9 @@ pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
                         );
                     }
                     Job::Research(query, reply) => {
-                        let result = if query.panel == Panel::Breadth {
+                        let result = if matches!(query.panel, Panel::Movers | Panel::Breadth)
+                            || (query.panel == Panel::Calendar && query.form.calendar.watch)
+                        {
                             database(
                                 if query.demo { &mut sample } else { &mut local },
                                 query.demo,
@@ -227,9 +230,13 @@ fn database<'a>(
 fn read(db: &Database, view: &View, edit: Edit) -> Response {
     let mut snapshot = Snapshot::default();
     let mut locate = None;
+    let mut inspect_date = None;
     match edit {
         Edit::Browse => {}
-        Edit::Locate(symbol) => locate = Some(symbol),
+        Edit::Locate(symbol, date) => {
+            locate = Some(symbol);
+            inspect_date = date;
+        }
         Edit::Recall(target) => {
             target.validate()?;
             snapshot.recalled = Some(target);
@@ -302,6 +309,17 @@ fn read(db: &Database, view: &View, edit: Edit) -> Response {
             .collect();
         let closes = crate::desk::closes(&bars);
         if snapshot.at == i {
+            if let Some(when) = inspect_date.as_ref() {
+                snapshot.inspect = bars
+                    .binary_search_by(|b| b.date.cmp(when))
+                    .ok()
+                    .filter(|&at| bars.len() - at <= crate::desk::TAIL);
+                if snapshot.inspect.is_none() {
+                    snapshot.notice = Some(format!(
+                        "No visible bar for {when}; showing latest stored close."
+                    ));
+                }
+            }
             snapshot.brief = view.links.brief(view.demo, &symbol);
             if let Some(last) = bars.last() {
                 snapshot.company = view.company.read(view.demo, &symbol, &last.date);
@@ -331,6 +349,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn board_navigation_targets_an_exact_observation_or_reports_it_missing() {
+        let db = Database::memory().unwrap();
+        db.load_demo().unwrap();
+        let view = View {
+            demo: true,
+            ..Default::default()
+        };
+        let load = |date: &str| {
+            read(
+                &db,
+                &view,
+                Edit::Locate("NSE:GAMMA".into(), Some(date.into())),
+            )
+            .unwrap()
+        };
+        let found = load("2025-05-05");
+        assert_eq!(found.bars[found.inspect.unwrap()].date, "2025-05-05");
+        let missing = load("2025-05-04");
+        assert!(missing.inspect.is_none());
+        assert!(missing.notice.unwrap().contains("2025-05-04"));
+    }
+
+    #[test]
     fn launcher_escapes_the_filter_and_can_compare_beyond_the_page() {
         let db = Database::memory().unwrap();
         let row = artha_domain::Bar {
@@ -357,11 +398,11 @@ mod tests {
         let filtered = read(&db, &view, Edit::Browse).unwrap();
         assert_eq!(filtered.page.len(), 1);
         assert_eq!(filtered.inventory.len(), 12);
-        let selected = read(&db, &view, Edit::Locate("NSE:SYMBOL11".into())).unwrap();
+        let selected = read(&db, &view, Edit::Locate("NSE:SYMBOL11".into(), None)).unwrap();
         assert_eq!(selected.selected().unwrap().symbol, "NSE:SYMBOL11");
         assert_eq!(selected.comparison().unwrap().0, "NSE:SYMBOL01");
         assert_eq!(selected.comparison().unwrap().1.len(), 1);
-        assert!(read(&db, &view, Edit::Locate("NSE:SYMBOL".into())).is_err());
+        assert!(read(&db, &view, Edit::Locate("NSE:SYMBOL".into(), None)).is_err());
     }
 
     #[test]

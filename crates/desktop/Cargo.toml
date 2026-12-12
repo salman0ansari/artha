@@ -7,11 +7,11 @@ description = "Artha native Indian market research workspace"
 
 [features]
 default = []
-upstox = ["dep:artha-sources", "dep:chrono"]
+upstox = ["dep:artha-sources"]
 
 [dependencies]
 artha-sources = { path = "../sources", features = ["upstox"], optional = true }
-chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 anyhow = "1"
 artha-domain = { path = "../domain" }
 artha-data = { path = "../data" }

@@ -1,5 +1,6 @@
 //! Research-desk data. Only instrument keys, a page of short close series,
 //! one optional comparison and bounded research excerpts cross to GPUI.
+pub mod board;
 pub mod company;
 mod palette;
 pub use palette::{Palette, Pick};
@@ -192,6 +193,10 @@ impl Links {
                 .or_else(|| demo.then(|| Form::initial(panel, true, symbol, "")))?;
             if panel == Panel::Filings {
                 form.link_symbol(symbol);
+            } else if panel == Panel::Calendar {
+                // The desk is already filtered to the selected ticker plus
+                // market events. Never leak an old watchlist or kind filter.
+                form.calendar = Default::default();
             }
             let as_of = form.value(Field::AsOf).to_owned();
             Some((as_of, Query { panel, demo, form }.read(None)))

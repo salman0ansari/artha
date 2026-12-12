@@ -1,5 +1,6 @@
 //! A single linked workspace. The price cursor and stock selection drive
 //! every price panel; filings / events have their own explicit cutoffs.
+mod board;
 mod charting;
 mod company;
 mod inspector;

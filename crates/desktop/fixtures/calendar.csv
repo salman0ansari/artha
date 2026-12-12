@@ -1,0 +1,14 @@
+event_id,announced_on,event_date,status,kind,instrument,title,source
+price-aug,2025-07-01,2025-09-12,scheduled,macro,,"Price index, August",Synthetic statistical calendar
+policy-3,2025-07-15,2025-09-25,scheduled,policy,,Policy review,Synthetic policy calendar
+alpha-brief,2025-08-12,2025-08-28,scheduled,earnings,NSE:ALPHA,Results briefing,Synthetic ALPHA update
+alpha-brief,2025-07-01,2025-08-25,scheduled,earnings,NSE:ALPHA,Results briefing,Synthetic ALPHA schedule
+bse-agm,2025-08-01,2025-08-29,scheduled,corporate,BSE:900001,Annual meeting,Synthetic BSE schedule
+bse-agm,2025-08-19,2025-08-29,cancelled,corporate,BSE:900001,Annual meeting,Synthetic BSE cancellation
+investor-day,2025-08-22,2025-09-18,scheduled,corporate,NSE:DEMO,Investor day,Synthetic DEMO schedule
+alpha-div-1,2025-08-10,2025-08-29,scheduled,dividend,NSE:ALPHA,Interim dividend record date,Synthetic ALPHA calendar
+gamma-results,2025-08-08,2025-09-02,scheduled,earnings,NSE:GAMMA,Quarterly results call,Synthetic GAMMA calendar
+delta-bonus,2025-08-09,2025-09-05,scheduled,bonus,BSE:900001,Bonus issue record date,Synthetic BSE notice
+alpha-awards,2025-08-08,2025-09-09,scheduled,corporate,NSE:ALPHA,Extraordinary general meeting,Synthetic ALPHA calendar
+gamma-split,2025-08-13,2025-09-17,scheduled,split,NSE:GAMMA,Share subdivision record date,Synthetic GAMMA notice
+alpha-buyback,2025-08-14,2025-09-22,scheduled,buyback,NSE:ALPHA,Buyback tender window opens,Synthetic ALPHA notice

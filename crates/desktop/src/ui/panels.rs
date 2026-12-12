@@ -137,7 +137,11 @@ impl Desk {
         let busy = self.loading || self.picking;
         let form = self.explorer.form();
         let tabs: &[(Panel, &str)] = if panel.market() {
-            &[(Panel::Breadth, "Breadth"), (Panel::Macro, "Macro & flows")]
+            &[
+                (Panel::Movers, "Movers"),
+                (Panel::Breadth, "Breadth"),
+                (Panel::Macro, "Macro"),
+            ]
         } else {
             &[
                 (Panel::Filings, "Filings"),
@@ -323,10 +327,7 @@ impl Desk {
                 "Macro releases and institutional flows  /  Latest visible revision per observation"
                     .into()
             }
-            Sheet::Calendar(_) => format!(
-                "Scheduled through {} inclusive  /  Announcements known by the cutoff",
-                form.value(Field::Through)
-            ),
+            Sheet::Movers(_) | Sheet::Calendar(_) => unreachable!("full-width board"),
             Sheet::Filings(_) => format!(
                 "{}   /   Latest visible filing per period and scope   /   INR",
                 form.value(Field::Instrument)
@@ -342,7 +343,7 @@ impl Desk {
 
 fn hint(panel: Panel) -> &'static str {
     match panel {
-        Panel::Breadth => {
+        Panel::Movers | Panel::Breadth => {
             "Pair a sector mapping with local closes. Equal-weight means use both dates only. No split adjustments or index tracking."
         }
         Panel::Macro => {
@@ -426,13 +427,7 @@ fn columns(sheet: &Sheet, members: bool) -> Div {
             ("Profit", 17.),
             ("Margin", 13.),
         ],
-        Sheet::Calendar(_) => &[
-            ("Scheduled", 17.),
-            ("Event", 32.),
-            ("Kind", 16.),
-            ("Instrument", 18.),
-            ("Announced", 17.),
-        ],
+        Sheet::Movers(_) | Sheet::Calendar(_) => unreachable!("full-width board"),
         Sheet::Options(_) => &[
             ("Expiry", 20.),
             ("Strike ₹", 16.),
@@ -521,18 +516,7 @@ fn record(sheet: &Sheet, i: usize, members: bool, active: bool) -> Div {
                     movement(r.net_margin_pct),
                 ))
         }
-        Sheet::Calendar(rows) => {
-            let r = &rows[i];
-            body.child(cell(r.event_date.clone(), 17., mark))
-                .child(text(&r.title, 32., INK))
-                .child(text(&format!("{:?}", r.kind), 16., MA))
-                .child(cell(
-                    r.instrument.clone().unwrap_or_else(|| "—".into()),
-                    18.,
-                    INK,
-                ))
-                .child(cell(r.announced_on.clone(), 17., MUTED))
-        }
+        Sheet::Movers(_) | Sheet::Calendar(_) => unreachable!("full-width board"),
         Sheet::Options(c) => {
             let r = &c.rows[i];
             let mut line = body.child(cell(r.expiry.clone(), 20., mark)).child(cell(
@@ -595,17 +579,7 @@ fn inspector(sheet: &Sheet, i: usize, members: bool) -> Div {
                 )))
                 .child(note(format!("Source: {}", r.source)))
         }
-        Sheet::Calendar(rows) => {
-            let r = &rows[i];
-            body.child(title(r.title.clone()))
-                .child(info(format!(
-                    "Scheduled {}   ·   Announced {}   ·   {}",
-                    r.event_date,
-                    r.announced_on,
-                    r.instrument.as_deref().unwrap_or("Market-wide")
-                )))
-                .child(note(format!("Source: {}   /   {}", r.source, r.event_id)))
-        }
+        Sheet::Movers(_) | Sheet::Calendar(_) => unreachable!("full-width board"),
         Sheet::Filings(rows) => {
             let r = &rows[i];
             body.child(title(format!("{} to {}   ·   {:?}   ·   Filed {}",r.period_start,r.period_end,r.scope,r.filed_on)))

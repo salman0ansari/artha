@@ -47,6 +47,7 @@ struct Desk {
 
 #[derive(Clone, Copy)]
 enum Action {
+    Board(desk::board::Command),
     Company(desk::company::Command),
     #[cfg(feature = "upstox")]
     Quotes,
@@ -154,6 +155,9 @@ impl Desk {
                         this.data = data;
                         this.view.index = this.data.at;
                         this.company_loaded();
+                        if let Some(index) = this.data.inspect.take() {
+                            this.show_session(index);
+                        }
                     }
                     Ok(Err(err)) => {
                         this.error = Some(format!("{err:#}"));
@@ -251,6 +255,7 @@ impl Desk {
             return;
         }
         match a {
+            Action::Board(command) => self.board_command(command, cx),
             Action::Company(command) => self.company_command(command, cx),
             #[cfg(feature = "upstox")]
             Action::Quotes if !self.loading && !self.view.demo => self.open_quotes(),
@@ -450,7 +455,7 @@ impl Desk {
             (true, "o") => Some(Action::Open),
             (true, "r") => Some(Action::Refresh),
             (true, "1") => Some(Action::Panel(None)),
-            (true, "2") => Some(Action::Panel(Some(Panel::Breadth))),
+            (true, "2") => Some(Action::Panel(Some(Panel::Movers))),
             (true, "3") => Some(Action::Panel(Some(Panel::Macro))),
             (true, "4") => Some(Action::Panel(Some(Panel::Filings))),
             (true, "5") => Some(Action::Panel(Some(Panel::Calendar))),
@@ -491,6 +496,9 @@ impl Desk {
             let at = self.explorer.at;
             let page = research::page_size(window.viewport_size().height.into());
             let editing = self.explorer.field.is_some();
+            if !cmd && !editing && self.board_key(key.key.as_str(), cx) {
+                return;
+            }
             match (cmd, key.key.as_str()) {
                 (false, "escape") if editing => self.explorer.field = None,
                 (false, "escape") if self.error.is_some() => self.error = None,

@@ -15,6 +15,9 @@ artha-data = { path = "../data" }
 artha-sources = { path = "../sources" }
 artha-portfolio = { path = "../portfolio" }
 artha-research = { path = "../research" }
+artha-overview = { path = "../overview" }
+artha-derivatives = { path = "../derivatives" }
+artha-report = { path = "../report" }
 artha-analytics = { path = "../analytics" }
 clap = { version = "4.6", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

@@ -163,8 +163,11 @@ dependencies = [
  "anyhow",
  "artha-analytics",
  "artha-data",
+ "artha-derivatives",
  "artha-domain",
+ "artha-overview",
  "artha-portfolio",
+ "artha-report",
  "artha-research",
  "artha-sources",
  "clap",
@@ -196,6 +199,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "artha-derivatives"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "artha-domain",
+ "chrono",
+ "libm",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "artha-desktop"
 version = "0.1.0"
 dependencies = [
@@ -219,6 +236,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "artha-overview"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "artha-domain",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "artha-portfolio"
 version = "0.1.0"
 dependencies = [
@@ -226,6 +254,15 @@ dependencies = [
  "artha-domain",
  "rusqlite",
  "serde",
+ "tempfile",
+]
+
+[[package]]
+name = "artha-report"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "artha-domain",
  "tempfile",
 ]
 

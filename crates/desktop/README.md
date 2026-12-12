@@ -13,6 +13,7 @@ From the repository root, run `cargo run --locked -p artha-desktop -- --demo` fo
 | 6 | Research → Options | Select [option observations](../derivatives/README.md), then enter the instrument, risk-free rate and dividend yield. |
 | 7 | Portfolio | Read the existing manual book after explicit confirmation. |
 | 8 | Paper | Read the separate hypothetical book after explicit confirmation. |
+| L | Strategy Lab | Use authorized daily history from the local workspace for a hypothetical replay. |
 | E | Chart → Report | Preview the chosen observation, then explicitly export a new Markdown file. |
 
 In Market and Research, **Choose CSV**, Ctrl/Cmd+O or a single dropped CSV selects a read-only source for that panel. It does not import bars. Use local UTF-8 inputs (8 MiB / 50,000 rows maximum). Only the Desk accepts price imports. The selected file is reread on Apply and when returning to a complete panel. Validated filing and calendar inputs are also reread on desk selection or refresh, never when moving the crosshair. Clear the panel source to unlink it. Panel inputs stay in memory; switching between demo and local mode clears them.
@@ -26,6 +27,25 @@ In Market and Research, **Choose CSV**, Ctrl/Cmd+O or a single dropped CSV selec
 - Filings and scheduled events use their own labeled IST research cutoffs, not the chart cursor. The desk shows up to two filing periods/scopes and four upcoming issuer or market-wide events. Open their full panels for detail. Local mode does not fall back to demo disclosures.
 
 Demo mode uses an in-memory market and bundled synthetic research records. The worker briefly materializes those records in private temporary files to run the same parsers as local inputs. Opening a panel in demo never reads a user-selected CSV.
+
+## Strategy Lab
+
+Press **Ctrl/Cmd+L** to start with the Desk's selected stock. The demo replays synthetic history on opening and when you select another preset. Local mode waits for **Run** or Enter. No broker, paper ledger or exchange is contacted.
+
+- Pick a preset with ↑/↓ or the strategy list. Change the ticker with the arrows beside its field, or type an exact NSE or BSE key. Use Tab / Shift+Tab or click a field to replace it. Changing inputs clears the old result.
+- Dates are inclusive India trading dates (YYYY-MM-DD). **All dates** clears both bounds; the result shows the first and last actual observations used. Indicator warm-up starts inside the selected window. Missing sessions are not filled. The entire instrument must be eligible, even if a research-only NSE website observation falls outside the window.
+- Review the parameters, starting INR and allocation, fee and adverse slippage per fill (100 basis points = 1%). Default fees and slippage are zero. Signals use completed closes; fills are at the next observed open with whole shares. The buy-and-hold comparison uses the same dates, sizing and costs. A position at the end is marked at the closing price, not sold. Taxes, exchange charges and corporate actions are not inferred.
+- The chart shows both equity curves and the strategy's decline from peak equity. Hover for values, click to pin, step with ←/→ or Home/End, or select a table row. **T** switches between fills and daily marks. Page Up/Down moves between pages. Large histories are reduced only for drawing; the ledger and calculations keep all observations.
+- These are hypothetical results, not orders or forecasts. Use only data you have permission to simulate. The crypto viewer is separate.
+
+### Test a JSON recipe bundle
+
+With Strategy Lab open, press **Ctrl/Cmd+O**. In demo this opens the [bundled synthetic example](fixtures/recipes.json) only. In local mode, choose a single `.json` file, drop it onto the Lab or paste an absolute path and press Enter. A bundle is read once for preview; it is never saved, scanned for later or executed as code. Open it again to load changes.
+
+- Version 1 accepts 1–64 recipes in a regular JSON file up to 64 KiB. Each recipe provides an ID, label, built-in strategy and optional simulation settings. An omitted config uses the simulator defaults. File cash is integer **paise**; the preview displays INR. Paths, scripts and unknown fields are not valid recipe options.
+- Review the algorithm, sizing and fees. Use ↑/↓ or a row to select another recipe without running it. Only **Test recipe** or **Ctrl/Cmd+Enter** tests the selected row. A plain Enter in the preview never runs it. The historical eligibility check is the same as for built-ins.
+- **Preview** returns from a chart to the comparison of individually tested recipes. Each row uses its own costs and sizing for both the test and benchmark. Changing the ticker, date bounds or observed history clears that comparison. Results live in this Lab session only.
+- **Built-ins** restores the prior editable setup. **Use editable copy** leaves the bundle and keeps just the selected recipe's settings for experimentation. Neither changes your file.
 
 ## Crypto spot
 

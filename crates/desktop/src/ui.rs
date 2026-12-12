@@ -208,6 +208,16 @@ impl Desk {
                 choice(ledger),
                 cx,
             ));
+        let lab = matches!(self.pane, Some(Pane::Lab(_)));
+        let navigation = navigation.when(width >= 1060. || lab, |s| {
+            s.child(button(
+                "lab-tab",
+                "Strategy Lab",
+                Action::Lab(crate::lab::Command::Open),
+                choice(lab),
+                cx,
+            ))
+        });
         let navigation = navigation.when(width >= 1080. || group == Some(Panel::Crypto), |s| {
             s.child(button(
                 "crypto-tab",
@@ -1060,6 +1070,18 @@ impl Desk {
                     "Read only   /   INR   /   No streaming",
                     "Ctrl / Cmd + A   Select all      Ctrl / Cmd + V   Paste      Enter   Fetch once      Esc   Chart",
                 ),
+                Pane::Lab(lab) => (
+                    "Simulation only  /  INR  /  No orders",
+                    if lab.path.is_some() {
+                        "Ctrl / Cmd + V   Paste path     Enter   Preview     Esc   Cancel"
+                    } else if lab.library.is_some() {
+                        "↑↓   Recipe     Tab   Ticker or dates     Ctrl / Cmd + Enter   Test     Esc   Back"
+                    } else if lab.editing.is_some() {
+                        "Tab   Next input     Enter   Run     Esc   Leave input"
+                    } else {
+                        "↑↓   Strategy     ←→   Session     PgUp/Dn   Page     T   Tape     Enter   Run     Esc   Desk"
+                    },
+                ),
                 Pane::Ledger(_) => (
                     "Read only   /   INR   /   Not live",
                     "Tab   Change book      Enter   Read      ↑↓   Select      PgUp / PgDn   Page      Esc   Chart",
@@ -1186,7 +1208,7 @@ impl Render for Desk {
             .relative()
             .child(self.header(viewport.width.into(), cx))
             .child(if let Some(pane) = &self.pane {
-                self.workspace_pane(pane, viewport.height.into(), cx)
+                self.workspace_pane(pane, viewport.width.into(), viewport.height.into(), cx)
             } else if let Some(panel) = self.explorer.panel {
                 if panel == Panel::Crypto {
                     self.crypto_panel(viewport.width.into(), viewport.height.into(), cx)

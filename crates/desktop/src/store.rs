@@ -92,6 +92,16 @@ impl Snapshot {
 
 type Response = Result<Snapshot>;
 pub enum Job {
+    Recipes(
+        bool,
+        crate::lab::Source,
+        oneshot::Sender<Result<artha_analytics::strategies::RecipeBundle>>,
+    ),
+    Evaluate(
+        bool,
+        Box<crate::lab::Experiment>,
+        oneshot::Sender<Result<Arc<crate::lab::Outcome>>>,
+    ),
     Summary(bool, Book, oneshot::Sender<Result<Option<Summary>>>),
     Preview(
         bool,
@@ -118,6 +128,16 @@ pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
             let mut demo_views = None;
             for job in rx {
                 match job {
+                    Job::Recipes(demo, source, reply) => {
+                        let _ = reply.send(source.read(demo));
+                    }
+                    Job::Evaluate(demo, experiment, reply) => {
+                        let result =
+                            database(if demo { &mut sample } else { &mut local }, demo, &path)
+                                .and_then(|db| experiment.evaluate(db))
+                                .map(Arc::new);
+                        let _ = reply.send(result);
+                    }
                     Job::Summary(demo, book, reply) => {
                         let result = (|| {
                             let workspace = (!demo).then(|| workspace_path(&path)).transpose()?;

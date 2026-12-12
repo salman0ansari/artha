@@ -17,10 +17,12 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
       - name: Format
         run: cargo fmt --all -- --check
+      - name: Verify package assembly on fixtures
+        run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
       - name: Test offline crates
-        run: cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio -p artha-overview -p artha-derivatives -p artha-report --all-features
+        run: cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio -p artha-overview -p artha-derivatives -p artha-report -p artha-views -p artha-local-notes --all-features
       - name: Lint
-        run: cargo clippy --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio -p artha-overview -p artha-derivatives -p artha-report --all-features --all-targets -- -D warnings
+        run: cargo clippy --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio -p artha-overview -p artha-derivatives -p artha-report -p artha-views -p artha-local-notes --all-features --all-targets -- -D warnings
 
   desktop-linux:
     runs-on: ubuntu-24.04
@@ -38,3 +40,9 @@ jobs:
         run: cargo clippy --locked -p artha-desktop --all-targets -- -D warnings
       - name: Build
         run: cargo build --locked -p artha-desktop
+
+      - name: Build and verify a Linux candidate archive
+        if: github.event_name == 'pull_request' && github.head_ref == 'milestone-4-native-workspace'
+        run: |
+          python3 -B scripts/package_linux.py "$RUNNER_TEMP/artha-candidate"
+          (cd "$RUNNER_TEMP/artha-candidate" && sha256sum -c SHA256SUMS)

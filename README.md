@@ -31,7 +31,7 @@ cargo run --locked -- --demo screen --min-rsi 30 --above-sma-20
 cargo run --locked -- --demo backtest NSE:ALPHA --fast 5 --slow 20 --fee-bps 10
 ```
 
-On Linux with the desktop build dependencies installed, open the same synthetic market in GPUI:
+On Linux with the desktop build dependencies installed, open the same synthetic market in GPUI. Chart, Market and Research use dated inputs; the demo uses only bundled invented data:
 
 ```bash
 sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev
@@ -65,6 +65,7 @@ See [local workspace and CSV rules](docs/local-workspace.md) for details. Dates 
 | Research | Local AMFI/Upstox file inspection, point-in-time filings and event calendar |
 | Ledger | Independent manual portfolio and paper books with dated close marks |
 | Market research | Session breadth and sectors, dated macro observations, model-based option chains, Markdown export |
+| Workspace | Named chart views and optional extractive local report notes |
 | Offline workflow | SQLite workspace, CSV import, JSON CLI output and explicitly synthetic demo |
 
 Use the [source guide](docs/data-sources.md) for permitted local imports and [screen expressions](crates/analytics/QUERY.md) to build a custom filter. The [research fixtures](crates/research/README.md) show the filings and calendar format.
@@ -95,11 +96,28 @@ cargo run --locked -- --demo market report NSE:ALPHA 2025-05-09 artha-observatio
 
 Breadth uses only comparable closing observations and isn't an index. Option Greeks are estimates under assumptions you provide, not trade instructions. Reports are local Markdown files; exporting never overwrites or uploads them.
 
+### Saved views and local notes
+
+```bash
+cargo run --locked -- view save 'Opening bell' NSE:ALPHA --sessions 20 --style line
+cargo run --locked -- view list
+```
+
+Named views only store a label, instrument, chart style, and range. They never overwrite unless you explicitly update the exact name.
+
+Optional AI-assisted notes select existing values from an Artha research report. Artha never starts or downloads a model. After you explicitly configure a trusted, cloud-disabled local Ollama server, use a model already installed on that server:
+
+```bash
+cargo run --locked --features local-notes -- note artha-observation.md --model YOUR_LOCAL_MODEL
+```
+
+Nothing is sent if Ollama cannot report that cloud access is disabled. Reports with private portfolios are rejected. Results preserve the original values and are not trade recommendations.
+
 ## Road to v1
 
 1. **Local market desk**: import, browse, chart, watch, screen and backtest historical data.
 2. **Research and ledger**: additional licensed-source imports, point-in-time fundamentals and calendar, portfolio tracking and a separate paper ledger.
 3. **Market research panels**: sector/market breadth, derivatives and macro imports, local reports, saved workspaces and faster navigation.
-4. **Release candidate**: reproducible installers, data and schema compatibility, accessibility, performance, and platform checks. No v1 is declared until those are done.
+4. **Release candidate**: named charts, optional local notes, native research views, a Linux archive, and [release verification](docs/release-checklist.md). Cross-platform builds and the stable v1 tag are not claimed here.
 
-Development: `cargo fmt --all -- --check`; `cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio -p artha-overview -p artha-derivatives -p artha-report --all-features`. Use Conventional Commits and a milestone PR to `main`.
+Development: `cargo fmt --all -- --check`; `cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources -p artha-research -p artha-portfolio -p artha-overview -p artha-derivatives -p artha-report -p artha-views -p artha-local-notes --all-features`. Use Conventional Commits and a milestone PR to `main`.

@@ -225,6 +225,8 @@ dependencies = [
  "artha-derivatives",
  "artha-domain",
  "artha-overview",
+ "artha-portfolio",
+ "artha-report",
  "artha-research",
  "artha-views",
  "futures-channel",

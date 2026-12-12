@@ -42,7 +42,7 @@ jobs:
         run: cargo build --locked -p artha-desktop
 
       - name: Build and verify a Linux candidate archive
-        if: github.event_name == 'pull_request' && github.head_ref == 'milestone-4-native-workspace'
+        if: github.event_name == 'pull_request' && (github.head_ref == 'milestone-4-native-workspace' || github.head_ref == 'milestone-5-portfolio-reports')
         run: |
           python3 -B scripts/package_linux.py "$RUNNER_TEMP/artha-candidate"
           (cd "$RUNNER_TEMP/artha-candidate" && sha256sum -c SHA256SUMS)

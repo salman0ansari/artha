@@ -258,6 +258,7 @@ fn rejects_foreign_files_and_schema_versions_without_adopting_them() -> Result<(
         }
         file.persist_noclobber(&path)?;
         let original = fs::read(&path)?;
+        assert!(Ledger::existing_for(&workspace).is_err());
         assert!(Ledger::open_for(&workspace).is_err());
         assert_eq!(fs::read(path)?, original);
     }
@@ -282,12 +283,78 @@ fn private_creation_and_link_rejection() -> Result<()> {
     );
     let link = dir.path().join("linked");
     symlink(&path, ledger_path(&link)?)?;
+    assert!(Ledger::existing_for(&link).is_err());
     assert!(Ledger::open_for(&link).is_err());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+    assert!(Ledger::existing_for(&workspace).is_err());
     assert!(Ledger::open_for(&workspace).is_err());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
     let alias = dir.path().join("alias");
     fs::hard_link(&path, ledger_path(&alias)?)?;
+    assert!(Ledger::existing_for(&alias).is_err());
     assert!(Ledger::open_for(&alias).is_err());
+    Ok(())
+}
+
+#[test]
+fn inspecting_absent_ledgers_creates_no_files_or_directories() -> Result<()> {
+    let dir = tempdir()?;
+    let nested = dir.path().join("not-created/market.db");
+    assert!(Ledger::existing_for(&nested)?.is_none());
+    assert_eq!(fs::read_dir(dir.path())?.count(), 0);
+
+    let workspace = dir.path().join("market.db");
+    fs::write(&workspace, b"synthetic market placeholder")?;
+    assert!(Ledger::existing_for(&workspace)?.is_none());
+    assert_eq!(fs::read(&workspace)?, b"synthetic market placeholder");
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    assert!(Ledger::existing_for(":memory:").is_err());
+    assert!(Ledger::existing_for(dir.path()).is_err());
+    Ok(())
+}
+
+#[test]
+fn existing_ledger_is_read_only_and_does_not_seed_either_book() -> Result<()> {
+    let dir = tempdir()?;
+    let workspace = dir.path().join("market.db");
+    let sidecar = ledger_path(&workspace)?;
+    let writer = Ledger::open_for(&workspace)?;
+    let first = writer.post(Portfolio, DAY, deposit(500))?;
+    let before = fs::read(&sidecar)?;
+    let reader = Ledger::existing_for(&workspace)?.expect("existing sidecar");
+    assert_eq!(reader.history(Portfolio)?, vec![first]);
+    assert_eq!(reader.snapshot(Portfolio)?.cash_paise, 500);
+    assert!(reader.history(Paper)?.is_empty());
+    assert_eq!(reader.snapshot(Paper)?.cash_paise, 0);
+    for book in [Paper, Portfolio] {
+        let err = reader.post(book, DAY, deposit(100)).unwrap_err();
+        assert_eq!(err.to_string(), "ledger is read-only");
+    }
+    assert_eq!(fs::read(&sidecar)?, before);
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    assert!(!workspace.exists());
+
+    // Reads use normal SQLite snapshots, not an immutable-file shortcut.
+    writer.post(Portfolio, DAY, withdraw(400))?;
+    assert_eq!(reader.snapshot(Portfolio)?.cash_paise, 100);
+    assert!(writer.history(Paper)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn read_only_open_rejects_a_lookalike_schema_without_repairing_it() -> Result<()> {
+    let dir = tempdir()?;
+    let workspace = dir.path().join("market.db");
+    let path = ledger_path(&workspace)?;
+    drop(Ledger::open_for(&workspace)?);
+    // Keep the application ID, version, table and trigger names unchanged.
+    Connection::open(&path)?.execute_batch(
+        "DROP TRIGGER no_delete;
+         CREATE TRIGGER no_delete BEFORE DELETE ON entries BEGIN SELECT 1; END;",
+    )?;
+    let before = fs::read(&path)?;
+    assert!(Ledger::existing_for(&workspace).is_err());
+    assert_eq!(fs::read(&path)?, before);
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
     Ok(())
 }

@@ -1,9 +1,14 @@
 //! Artha • local-only market research. No credentials or order pathways.
 mod chart;
+mod evidence;
 mod presets;
 mod research;
 mod store;
 mod ui;
+mod workspace;
+
+use artha_portfolio::Book;
+use workspace::Pane;
 
 use futures_channel::oneshot;
 use gpui::{
@@ -21,6 +26,7 @@ struct Desk {
     data: Snapshot,
     view: View,
     explorer: Explorer,
+    pane: Option<Pane>,
     presets: Presets,
     loading: bool,
     queued: bool,
@@ -35,6 +41,12 @@ struct Desk {
 
 #[derive(Clone, Copy)]
 enum Action {
+    Book(Book),
+    ReadBook,
+    Report,
+    ReportAt(usize),
+    Filename,
+    Export,
     Presets,
     NameChart,
     SaveChart,
@@ -75,6 +87,7 @@ impl Desk {
                 ..Default::default()
             },
             explorer: Explorer::default(),
+            pane: None,
             presets: Presets::default(),
             loading: false,
             queued: false,
@@ -190,7 +203,7 @@ impl Desk {
     }
 
     fn dropped(&mut self, paths: &ExternalPaths, _: &mut Window, cx: &mut Context<Self>) {
-        if self.loading || self.picking {
+        if self.loading || self.picking || self.pane.is_some() {
             return;
         }
         if self.view.demo {
@@ -204,10 +217,41 @@ impl Desk {
     }
 
     fn action(&mut self, a: Action, cx: &mut Context<Self>) {
-        if self.picking || (self.loading && (self.explorer.panel.is_some() || self.presets.open)) {
+        if self.picking
+            || (self.loading
+                && (self.explorer.panel.is_some() || self.presets.open || self.pane.is_some()))
+        {
             return;
         }
         match a {
+            Action::Book(book) if !self.loading => self.open_book(book, cx),
+            Action::ReadBook => self.read_book(cx),
+            Action::Report
+                if self.pane.is_none() && self.explorer.panel.is_none() && !self.loading =>
+            {
+                self.report_at_cursor(cx)
+            }
+            Action::ReportAt(index) if matches!(self.pane, Some(Pane::Report(_))) => {
+                self.report_at(index, cx)
+            }
+            Action::Filename => {
+                if let Some(Pane::Report(view)) = &mut self.pane {
+                    view.replace = true;
+                }
+            }
+            Action::Export => self.export_report(cx),
+            Action::Open if self.pane.is_some() => self.pick_report(cx),
+            Action::Inspect(at) if self.pane.is_some() => {
+                if let Some(Pane::Ledger(view)) = &mut self.pane {
+                    view.select(at)
+                }
+            }
+            Action::Refresh if self.pane.is_some() => match &self.pane {
+                Some(Pane::Ledger(v)) if v.requested => self.read_book(cx),
+                Some(Pane::Report(v)) => self.report_at(v.index, cx),
+                _ => return,
+            },
+            Action::Presets if self.pane.is_some() => return,
             Action::Presets if !self.loading && self.explorer.panel.is_none() => {
                 self.presets(false, cx)
             }
@@ -220,6 +264,7 @@ impl Desk {
             Action::PresetAt(at) => self.presets.select(at),
             Action::Recall(at) => self.recall(at, cx),
             Action::Panel(panel) if !self.loading => {
+                self.pane = None;
                 self.presets = Presets::default();
                 self.searching = false;
                 self.error = None;
@@ -278,6 +323,7 @@ impl Desk {
                 .detach();
             }
             Action::Switch if !self.loading => {
+                self.pane = None;
                 self.presets = Presets::default();
                 self.explorer = Explorer::default();
                 self.view = View {
@@ -348,6 +394,7 @@ impl Desk {
                 return;
             }
             (true, "s") => Some(Action::Presets),
+            (true, "e") => Some(Action::Report),
             (true, "o") => Some(Action::Open),
             (true, "r") => Some(Action::Refresh),
             (true, "1") => Some(Action::Panel(None)),
@@ -356,10 +403,20 @@ impl Desk {
             (true, "4") => Some(Action::Panel(Some(Panel::Filings))),
             (true, "5") => Some(Action::Panel(Some(Panel::Calendar))),
             (true, "6") => Some(Action::Panel(Some(Panel::Options))),
+            (true, "7") => Some(Action::Book(Book::Portfolio)),
+            (true, "8") => Some(Action::Book(Book::Paper)),
             _ => None,
         };
         if let Some(action) = shortcut {
             self.action(action, cx);
+            return;
+        }
+        if self.pane.is_some() {
+            self.pane_key(
+                event,
+                research::page_size(window.viewport_size().height.into()),
+                cx,
+            );
             return;
         }
         if self.presets.open {

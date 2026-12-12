@@ -5,9 +5,19 @@ use crate::{
     research::{Explorer, Field, Form, Sheet},
 };
 use anyhow::{Context as _, Result, ensure};
-use artha_crypto::{Candle, DEMO_CSV, Series, load_csv, read_csv};
+use artha_crypto::{Candle, DEMO_CSV, Decimal, Series, load_csv, read_csv};
 use gpui::{Context, KeyDownEvent};
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
+
+pub fn atoms(value: u128) -> String {
+    let whole = value / Decimal::SCALE;
+    let fraction = value % Decimal::SCALE;
+    if fraction == 0 {
+        whole.to_string()
+    } else {
+        format!("{whole}.{}", format!("{fraction:08}").trim_end_matches('0'))
+    }
+}
 
 pub const SPANS: [usize; 4] = [20, 60, 120, 240];
 pub const PAGE: usize = 6;
@@ -17,7 +27,7 @@ pub struct Market {
     pub venue: String,
     pub pair: String,
     pub interval: String,
-    pub data: Result<Series, String>,
+    pub data: Result<Arc<Series>, String>,
 }
 
 pub struct Collection {
@@ -55,7 +65,7 @@ impl Collection {
                     venue,
                     pair,
                     interval,
-                    data,
+                    data: data.map(Arc::new),
                 }
             })
             .collect();
@@ -183,6 +193,10 @@ impl Explorer {
     }
 
     pub fn series(&self) -> Option<&Series> {
+        self.series_arc().map(AsRef::as_ref)
+    }
+
+    pub fn series_arc(&self) -> Option<&Arc<Series>> {
         self.spot()?
             .markets
             .get(self.crypto.active?)?
@@ -202,6 +216,7 @@ pub enum Command {
     Pan(bool),
     Style(bool),
     NextGap,
+    Replay,
 }
 
 impl Desk {
@@ -235,6 +250,7 @@ impl Desk {
         let len = self.explorer.series().map_or(0, |s| s.bars.len());
         let view = &mut self.explorer.crypto;
         match cmd {
+            Command::Replay => self.open_spot_lab(cx),
             Command::Select(i) => self.choose_crypto(i),
             Command::Filter => {
                 view.query = Some(String::new());
@@ -327,6 +343,7 @@ impl Desk {
         }
         let at = state.active.unwrap_or(0);
         let action = match key {
+            "r" if !event.is_held => Command::Replay,
             "up" => Command::Select(at.saturating_sub(1)),
             "down" => Command::Select((at + 1).min(data.markets.len().saturating_sub(1))),
             "left" => Command::Candle(state.cursor.saturating_sub(1)),

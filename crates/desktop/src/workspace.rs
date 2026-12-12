@@ -276,6 +276,9 @@ impl Desk {
         if !cmd && k == "escape" {
             if self.error.take().is_some() {
                 cx.notify();
+            } else if matches!(&self.pane, Some(Pane::Lab(lab)) if lab.form.spot.is_some()) {
+                self.pane = None;
+                cx.notify();
             } else {
                 self.action(Action::Panel(None), cx);
             }

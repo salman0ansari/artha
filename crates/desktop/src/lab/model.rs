@@ -1,11 +1,13 @@
 //! Worker-side operations and exact form values. A chart snapshot is NOT an
 //! input to a simulation: the database permission gate applies to all history.
+use super::{report::Report, spot};
 use anyhow::{Context, Result, ensure};
-use artha_analytics::strategies::{SimulationConfig, SimulationReport, Strategy, simulate};
+use artha_analytics::strategies::{SimulationConfig, Strategy, simulate};
 use artha_data::Database;
 use artha_domain::{format_inr, normalize_instrument, parse_inr, validate_date};
 use serde_json::Value;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
 pub const SETTINGS: usize = 7;
 pub const SYMBOL: usize = 0;
@@ -19,7 +21,7 @@ pub struct Input {
 }
 
 impl Input {
-    fn new(label: &str, value: String) -> Self {
+    pub(super) fn new(label: &str, value: String) -> Self {
         Self {
             label: label.into(),
             value,
@@ -52,6 +54,7 @@ pub fn title(strategy: Strategy) -> String {
 }
 
 pub struct Form {
+    pub spot: Option<Arc<artha_crypto::Series>>,
     pub fields: Vec<Input>,
     pub strategy: Strategy,
 }
@@ -71,7 +74,11 @@ impl Form {
             Input::new("Fee · bp", defaults.fee_bps.to_string()),
             Input::new("Slippage · bp", defaults.slippage_bps.to_string()),
         ];
-        let mut form = Self { fields, strategy };
+        let mut form = Self {
+            fields,
+            strategy,
+            spot: None,
+        };
         form.change_strategy(strategy);
         form
     }
@@ -89,9 +96,17 @@ impl Form {
         form
     }
 
+    pub fn settings(&self) -> usize {
+        if self.spot.is_some() {
+            spot::SETTINGS
+        } else {
+            SETTINGS
+        }
+    }
+
     pub fn change_strategy(&mut self, strategy: Strategy) {
         self.strategy = strategy;
-        self.fields.truncate(SETTINGS);
+        self.fields.truncate(self.settings());
         // Ask the typed preset for its parameter names rather than duplicating
         // the strategy library and its defaults inside the desktop.
         let Value::Object(values) = serde_json::to_value(strategy).expect("preset serializes")
@@ -123,7 +138,7 @@ impl Form {
 
     pub fn strategy(&self) -> Result<Strategy> {
         let mut values = serde_json::to_value(self.strategy)?;
-        for input in &self.fields[SETTINGS..] {
+        for input in &self.fields[self.settings()..] {
             let name = input.key.as_deref().context("missing strategy parameter")?;
             let value = input
                 .value
@@ -140,9 +155,10 @@ impl Form {
     /// Tab follows the visible order. The typed model lives at the end of
     /// the vector so changing it never rewrites the dates or cash budget.
     pub fn next_input(&self, current: Option<usize>, back: bool) -> usize {
-        let order = (SYMBOL..=THROUGH)
-            .chain(SETTINGS..self.fields.len())
-            .chain(THROUGH + 1..SETTINGS)
+        let first = if self.spot.is_some() { FROM } else { SYMBOL };
+        let order = (first..=THROUGH)
+            .chain(self.settings()..self.fields.len())
+            .chain(THROUGH + 1..self.settings())
             .collect::<Vec<_>>();
         let n = order.len();
         let Some(i) = order.iter().position(|&ix| current == Some(ix)) else {
@@ -152,6 +168,8 @@ impl Form {
     }
 
     pub fn edit(&mut self, index: usize, replace: bool, content: Option<&str>) -> Result<()> {
+        let spot = self.spot.is_some();
+        ensure!(!spot || index != SYMBOL, "The selected market is locked.");
         let field = self.fields.get_mut(index).context("unknown field")?;
         let mut text = if replace {
             String::new()
@@ -162,6 +180,7 @@ impl Form {
             let (limit, extra) = match index {
                 SYMBOL => (28, ":&_.-"),
                 FROM | THROUGH => (10, "-"),
+                3 | spot::LOT if spot => (40, "."),
                 3 => (22, "."),
                 _ => (10, ""),
             };
@@ -182,8 +201,7 @@ impl Form {
         Ok(())
     }
 
-    pub fn experiment(&self) -> Result<Experiment> {
-        let symbol = normalize_instrument(&self.fields[SYMBOL].value)?;
+    pub(super) fn bounds(&self) -> Result<(Option<String>, Option<String>)> {
         let date = |index: usize| -> Result<Option<String>> {
             let field = &self.fields[index];
             if field.value.is_empty() {
@@ -196,17 +214,25 @@ impl Form {
         if let (Some(a), Some(b)) = (&from, &through) {
             ensure!(a < b, "From must precede Through.")
         }
-        let bps = |index: usize| {
-            self.fields[index]
-                .value
-                .parse::<u32>()
-                .with_context(|| format!("{} must be a whole number.", self.fields[index].label))
-        };
+        Ok((from, through))
+    }
+
+    pub(super) fn bps(&self, index: usize) -> Result<u32> {
+        self.fields[index]
+            .value
+            .parse::<u32>()
+            .with_context(|| format!("{} must be a whole number.", self.fields[index].label))
+    }
+
+    pub fn experiment(&self) -> Result<Experiment> {
+        ensure!(self.spot.is_none(), "Spot history is not stock history.");
+        let symbol = normalize_instrument(&self.fields[SYMBOL].value)?;
+        let (from, through) = self.bounds()?;
         let config = SimulationConfig {
             initial_cash_paise: parse_inr(&self.fields[3].value).context("Initial cash")?,
-            allocation_bps: bps(4)?,
-            fee_bps: bps(5)?,
-            slippage_bps: bps(6)?,
+            allocation_bps: self.bps(4)?,
+            fee_bps: self.bps(5)?,
+            slippage_bps: self.bps(6)?,
         };
         config.validate()?;
         Ok(Experiment {
@@ -265,37 +291,39 @@ impl Experiment {
             )
                 .hash(&mut tag);
         }
-        Outcome::new(report, tag.finish())
+        Outcome::new(Report::equity(report)?, tag.finish())
     }
 }
 
 pub struct Outcome {
     pub window_tag: u64,
-    pub report: SimulationReport,
+    pub report: Report,
     pub drawdown: Vec<f64>,
     pub fills: Vec<usize>,
-    pub low: i64,
-    pub high: i64,
+    /// Indices immediately following a run of missing crypto candles.
+    pub gaps: Vec<usize>,
+    pub low: u128,
+    pub high: u128,
     pub path: Vec<usize>,
 }
 
 impl Outcome {
-    fn new(report: SimulationReport, window_tag: u64) -> Result<Self> {
+    pub(super) fn new(report: Report, window_tag: u64) -> Result<Self> {
         let series = &report.result.equity;
         let hold = &report.buy_and_hold.equity;
         ensure!(
             !series.is_empty() && series.len() == hold.len(),
             "Unaligned equity histories."
         );
-        let mut peak = report.config.initial_cash_paise;
+        let mut peak = report.initial;
         let (mut low, mut high) = (peak, peak);
         let mut drawdown = Vec::with_capacity(series.len());
         for (mark, benchmark) in series.iter().zip(hold) {
             ensure!(mark.date == benchmark.date, "Benchmark date mismatch.");
-            let value = mark.equity_paise;
+            let value = mark.equity;
             peak = peak.max(value);
-            low = low.min(value).min(benchmark.equity_paise);
-            high = high.max(value).max(benchmark.equity_paise);
+            low = low.min(value).min(benchmark.equity);
+            high = high.max(value).max(benchmark.equity);
             drawdown.push(100. * (peak - value) as f64 / peak as f64);
         }
         let fills = report
@@ -321,16 +349,10 @@ impl Outcome {
                 continue;
             }
             let mut indices = [
-                group
-                    .clone()
-                    .min_by_key(|i| series[*i].equity_paise)
-                    .unwrap(),
-                group
-                    .clone()
-                    .max_by_key(|i| series[*i].equity_paise)
-                    .unwrap(),
-                group.clone().min_by_key(|i| hold[*i].equity_paise).unwrap(),
-                group.clone().max_by_key(|i| hold[*i].equity_paise).unwrap(),
+                group.clone().min_by_key(|i| series[*i].equity).unwrap(),
+                group.clone().max_by_key(|i| series[*i].equity).unwrap(),
+                group.clone().min_by_key(|i| hold[*i].equity).unwrap(),
+                group.clone().max_by_key(|i| hold[*i].equity).unwrap(),
                 group
                     .clone()
                     .min_by(|a, b| drawdown[*a].total_cmp(&drawdown[*b]))
@@ -349,6 +371,7 @@ impl Outcome {
             report,
             drawdown,
             fills,
+            gaps: Vec::new(),
             low,
             high,
             path,
@@ -431,7 +454,7 @@ mod tests {
         assert_eq!(r.first_date, "2025-01-06");
         assert_eq!(r.last_date, "2025-04-30");
         assert_eq!(
-            r.config,
+            form.experiment()?.config,
             SimulationConfig {
                 initial_cash_paise: 2_500_001,
                 fee_bps: 10,
@@ -440,7 +463,7 @@ mod tests {
             }
         );
         assert_eq!(r.strategy, Strategy::SmaCross { fast: 3, slow: 12 });
-        assert!(r.buy_and_hold.fees_paise > 0 && r.buy_and_hold.slippage_paise > 0);
+        assert!(r.buy_and_hold.fees > 0 && r.buy_and_hold.slippage > 0);
         form.edit(FROM, true, Some("2025-04-28"))?;
         assert!(
             form.experiment()?.evaluate(&db).is_err(),

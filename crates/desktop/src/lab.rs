@@ -2,11 +2,15 @@
 //! immediately. No execution path leads to an order, file write or network.
 mod bundles;
 mod model;
+mod report;
+mod spot;
 use crate::{Action, Desk, Job, Presets, workspace::Pane};
 use artha_analytics::strategies::Strategy;
 pub use bundles::{Library, Source};
 use gpui::{Context, KeyDownEvent, ScrollHandle};
 pub use model::{Experiment, Form, Outcome, title};
+pub use report::{Ledger, Unit};
+pub use spot::Request as SpotRequest;
 use std::sync::Arc;
 
 pub const PAGE: usize = 6;
@@ -15,6 +19,7 @@ pub const MODELS_PER_PAGE: usize = 12;
 #[derive(Clone, Copy)]
 pub enum Command {
     Open,
+    BackToSpot,
     Run,
     Browse,
     PreviewPath,
@@ -151,6 +156,27 @@ impl Desk {
         if let Some(library) = &mut lab.library {
             library.trials.remove(&lab.selected);
         }
+        if lab.form.spot.is_some() {
+            let request = match SpotRequest::from_form(&lab.form) {
+                Ok(request) => request,
+                Err(err) => {
+                    self.error = Some(format!("{err:#}"));
+                    cx.notify();
+                    return;
+                }
+            };
+            self.request(
+                |tx| Job::SpotReplay(Box::new(request), tx),
+                |pane, out| {
+                    if let Pane::Lab(lab) = pane {
+                        lab.finish(out)
+                    }
+                },
+                cx,
+            );
+            cx.notify();
+            return;
+        }
         let request = match lab.checked_experiment() {
             Ok(e) => e,
             Err(err) => {
@@ -177,7 +203,7 @@ impl Desk {
             return;
         }
         if matches!(cmd, Command::Open) {
-            if matches!(self.pane, Some(Pane::Lab(_))) {
+            if matches!(&self.pane, Some(Pane::Lab(lab)) if lab.form.spot.is_none()) {
                 return;
             }
             self.presets = Presets::default();
@@ -206,6 +232,11 @@ impl Desk {
         self.error = None;
         match cmd {
             Command::Open => (),
+            Command::BackToSpot => {
+                if lab.form.spot.is_some() {
+                    self.pane = None;
+                }
+            }
             Command::Run => self.evaluate_lab(cx),
             Command::Browse => self.browse_recipes(cx),
             Command::PreviewPath => {
@@ -223,6 +254,9 @@ impl Desk {
                 }
             }
             Command::Symbol(back) => {
+                if lab.form.spot.is_some() {
+                    return;
+                }
                 let names = &self.data.inventory;
                 if !names.is_empty() {
                     let key = &lab.form.fields[model::SYMBOL].value;
@@ -244,7 +278,9 @@ impl Desk {
                 }
             }
             Command::Focus(index) => {
-                if lab.library.is_some() && index > model::THROUGH {
+                if (lab.library.is_some() && index > model::THROUGH)
+                    || (lab.form.spot.is_some() && index == model::SYMBOL)
+                {
                     return;
                 }
                 lab.editing = Some(index);
@@ -253,7 +289,7 @@ impl Desk {
                 lab.scroll.scroll_to_item(match index {
                     model::SYMBOL => 2,
                     model::FROM | model::THROUGH => 3,
-                    model::SETTINGS.. => 5,
+                    i if i >= lab.form.settings() => 5,
                     _ => 7,
                 });
             }

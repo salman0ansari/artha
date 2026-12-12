@@ -41,7 +41,7 @@ pub struct Trial {
     pub drawdown: f64,
     pub fills: usize,
     pub exposure: f64,
-    pub fees: i64,
+    pub fees: String,
 }
 
 pub struct Library {
@@ -73,7 +73,7 @@ impl Library {
                 drawdown: report.result.max_drawdown_pct,
                 fills: report.result.trades.len(),
                 exposure: report.result.exposure_pct,
-                fees: report.result.fees_paise,
+                fees: report.unit.cash(report.result.fees),
             },
         );
     }
@@ -180,6 +180,9 @@ impl Lab {
 
 impl Desk {
     pub fn read_recipes(&mut self, source: Source, cx: &mut Context<Self>) {
+        if self.reject_stock_bundle_in_spot(cx) {
+            return;
+        }
         if self.loading || self.picking {
             return;
         }
@@ -212,7 +215,23 @@ impl Desk {
         cx.notify();
     }
 
+    fn reject_stock_bundle_in_spot(&mut self, cx: &mut Context<Self>) -> bool {
+        if matches!(&self.pane,Some(Pane::Lab(lab)) if lab.form.spot.is_some()) {
+            self.error = Some(
+                "Stock JSON recipes use INR and whole shares. Return to the stock lab to open one."
+                    .into(),
+            );
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn open_recipes(&mut self, cx: &mut Context<Self>) {
+        if self.reject_stock_bundle_in_spot(cx) {
+            return;
+        }
         if self.view.demo {
             self.read_recipes(Source::Example, cx);
         } else if let Some(Pane::Lab(lab)) = &mut self.pane {

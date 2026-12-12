@@ -63,7 +63,7 @@ See [local workspace and CSV rules](docs/local-workspace.md) for details. Dates 
 | Analytics | Session returns, SMA, EMA, RSI, MACD, and latest-session screens |
 | Simulation | Moving-average backtests filled at the next observed open, with configurable simulated costs |
 | Research | Local AMFI/Upstox file inspection, point-in-time filings and event calendar |
-| Ledger | Independent manual portfolio and paper books with dated close marks |
+| Ledger | Independent manual portfolio and paper books with dated close marks and a read-only native view |
 | Market research | Session breadth and sectors, dated macro observations, model-based option chains, Markdown export |
 | Workspace | Named chart views and optional extractive local report notes |
 | Offline workflow | SQLite workspace, CSV import, JSON CLI output and explicitly synthetic demo |
@@ -112,6 +112,8 @@ cargo run --locked --features local-notes -- note artha-observation.md --model Y
 ```
 
 Nothing is sent if Ollama cannot report that cloud access is disabled. Reports with private portfolios are rejected. Results preserve the original values and are not trade recommendations.
+
+In GPUI, the Portfolio tab reads only the explicitly selected local book. It does not create or post to a ledger. From Chart, export a dated single-instrument report to a new local Markdown file. Exports never include ledger holdings.
 
 ## Road to v1
 

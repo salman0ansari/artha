@@ -1,0 +1,5 @@
+instrument,effective_on,published_on,sector,source
+NSE:ALPHA,2025-01-01,2025-01-01,Example technology,Invented classifications
+NSE:BETA,2025-01-01,2025-01-01,Example services,Invented classifications
+NSE:GAMMA,2025-01-01,2025-01-01,Example technology,Invented classifications
+BSE:900001,2025-01-01,2025-01-01,Example services,Invented classifications

@@ -198,7 +198,7 @@ impl Desk {
                 "research-tab",
                 "Research",
                 Action::Panel(Some(Panel::Filings)),
-                choice(group.is_some_and(|p| !p.market())),
+                choice(group.is_some_and(|p| !p.market() && p != Panel::Crypto)),
                 cx,
             ))
             .child(button(
@@ -208,6 +208,15 @@ impl Desk {
                 choice(ledger),
                 cx,
             ));
+        let navigation = navigation.when(width >= 1080. || group == Some(Panel::Crypto), |s| {
+            s.child(button(
+                "crypto-tab",
+                "Crypto",
+                Action::Panel(Some(Panel::Crypto)),
+                choice(group == Some(Panel::Crypto)),
+                cx,
+            ))
+        });
         #[cfg(feature = "upstox")]
         let quotes = matches!(self.pane, Some(Pane::Quotes(_)));
         #[cfg(feature = "upstox")]
@@ -1080,6 +1089,18 @@ impl Desk {
                 MUTED,
             ));
         }
+        if self.explorer.panel == Some(Panel::Crypto) {
+            let keys = if self.explorer.field.is_some() {
+                "YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ     Tab   Field     Enter   Apply     Esc   Leave"
+            } else if self.explorer.crypto.query.is_some() {
+                "Type venue, pair or interval     ↑↓   Select     Enter   Choose     Esc   Cancel"
+            } else {
+                "Ctrl F   Filter    ↑↓   Pair    ←→   Candle    PgUp/Dn   Pan    G   Gap    C   Style    Esc   Desk"
+            };
+            return bar
+                .child(label("Offline   /   UTC   /   Spot", 12., MUTED).flex_1())
+                .child(label(keys, 11., MUTED));
+        }
         if let Some(panel) = self.explorer.panel
             && matches!(panel, Panel::Movers | Panel::Calendar)
         {
@@ -1167,7 +1188,9 @@ impl Render for Desk {
             .child(if let Some(pane) = &self.pane {
                 self.workspace_pane(pane, viewport.height.into(), cx)
             } else if let Some(panel) = self.explorer.panel {
-                if matches!(panel, Panel::Movers | Panel::Calendar) {
+                if panel == Panel::Crypto {
+                    self.crypto_panel(viewport.width.into(), viewport.height.into(), cx)
+                } else if matches!(panel, Panel::Movers | Panel::Calendar) {
                     self.board(panel, viewport.width.into(), viewport.height.into(), cx)
                 } else {
                     self.research_panel(panel, compact, viewport.height.into(), cx)

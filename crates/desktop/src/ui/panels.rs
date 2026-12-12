@@ -327,7 +327,9 @@ impl Desk {
                 "Macro releases and institutional flows  /  Latest visible revision per observation"
                     .into()
             }
-            Sheet::Movers(_) | Sheet::Calendar(_) => unreachable!("full-width board"),
+            Sheet::Crypto(_) | Sheet::Movers(_) | Sheet::Calendar(_) => {
+                unreachable!("full-width board")
+            }
             Sheet::Filings(_) => format!(
                 "{}   /   Latest visible filing per period and scope   /   INR",
                 form.value(Field::Instrument)
@@ -343,6 +345,7 @@ impl Desk {
 
 fn hint(panel: Panel) -> &'static str {
     match panel {
+        Panel::Crypto => "Historical spot candles in UTC.",
         Panel::Movers | Panel::Breadth => {
             "Pair a sector mapping with local closes. Equal-weight means use both dates only. No split adjustments or index tracking."
         }
@@ -427,7 +430,9 @@ fn columns(sheet: &Sheet, members: bool) -> Div {
             ("Profit", 17.),
             ("Margin", 13.),
         ],
-        Sheet::Movers(_) | Sheet::Calendar(_) => unreachable!("full-width board"),
+        Sheet::Crypto(_) | Sheet::Movers(_) | Sheet::Calendar(_) => {
+            unreachable!("full-width board")
+        }
         Sheet::Options(_) => &[
             ("Expiry", 20.),
             ("Strike ₹", 16.),
@@ -516,7 +521,9 @@ fn record(sheet: &Sheet, i: usize, members: bool, active: bool) -> Div {
                     movement(r.net_margin_pct),
                 ))
         }
-        Sheet::Movers(_) | Sheet::Calendar(_) => unreachable!("full-width board"),
+        Sheet::Crypto(_) | Sheet::Movers(_) | Sheet::Calendar(_) => {
+            unreachable!("full-width board")
+        }
         Sheet::Options(c) => {
             let r = &c.rows[i];
             let mut line = body.child(cell(r.expiry.clone(), 20., mark)).child(cell(
@@ -579,7 +586,9 @@ fn inspector(sheet: &Sheet, i: usize, members: bool) -> Div {
                 )))
                 .child(note(format!("Source: {}", r.source)))
         }
-        Sheet::Movers(_) | Sheet::Calendar(_) => unreachable!("full-width board"),
+        Sheet::Crypto(_) | Sheet::Movers(_) | Sheet::Calendar(_) => {
+            unreachable!("full-width board")
+        }
         Sheet::Filings(rows) => {
             let r = &rows[i];
             body.child(title(format!("{} to {}   ·   {:?}   ·   Filed {}",r.period_start,r.period_end,r.scope,r.filed_on)))

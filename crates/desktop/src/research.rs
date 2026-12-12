@@ -20,6 +20,7 @@ pub enum Panel {
     Calendar,
     Options,
     Movers,
+    Crypto,
 }
 
 impl Panel {
@@ -32,6 +33,7 @@ impl Panel {
     fn input_index(self) -> usize {
         match self {
             Self::Movers => Self::Breadth as usize,
+            Self::Crypto => 5,
             panel => panel as usize,
         }
     }
@@ -40,6 +42,7 @@ impl Panel {
         match self {
             Self::Breadth => "Sector breadth",
             Self::Movers => "Market movers",
+            Self::Crypto => "Crypto spot",
             Self::Macro => "Macro & flows",
             Self::Filings => "Company filings",
             Self::Calendar => "Event calendar",
@@ -51,6 +54,7 @@ impl Panel {
         match self {
             Self::Movers | Self::Breadth => "Choose sector mapping CSV",
             Self::Macro => "Choose observations CSV",
+            Self::Crypto => "Choose crypto candles CSV",
             Self::Filings => "Choose fundamentals CSV",
             Self::Calendar => "Choose calendar CSV",
             Self::Options => "Choose options CSV",
@@ -62,6 +66,7 @@ impl Panel {
         match self {
             Self::Movers | Self::Breadth | Self::Macro => &[AsOf],
             Self::Calendar => &[AsOf, Through],
+            Self::Crypto => &[FromUtc, ThroughUtc],
             Self::Filings => &[Instrument, AsOf],
             Self::Options => &[Instrument, AsOf, Rate, Yield],
         }
@@ -74,6 +79,7 @@ impl Panel {
             }
             Self::Macro => include_bytes!("../../overview/tests/fixtures/observations.csv"),
             Self::Filings => include_bytes!("../../research/fixtures/fundamentals.csv"),
+            Self::Crypto => artha_crypto::DEMO_CSV.as_bytes(),
             Self::Calendar => include_bytes!("../fixtures/calendar.csv"),
             Self::Options => include_bytes!("../../derivatives/fixtures/options.csv"),
         }
@@ -87,11 +93,15 @@ pub enum Field {
     Instrument,
     Rate,
     Yield,
+    FromUtc,
+    ThroughUtc,
 }
 
 impl Field {
     pub fn label(self) -> &'static str {
         match self {
+            Self::FromUtc => "From UTC",
+            Self::ThroughUtc => "Through UTC",
             Self::AsOf => "As of  ·  IST",
             Self::Through => "Through  ·  IST",
             Self::Instrument => "Instrument",
@@ -103,6 +113,7 @@ impl Field {
     pub fn placeholder(self) -> &'static str {
         match self {
             Self::AsOf | Self::Through => "YYYY-MM-DD",
+            Self::FromUtc | Self::ThroughUtc => "YYYY-MM-DD or ISO UTC",
             Self::Instrument => "NSE:…  or  BSE:…",
             Self::Rate => "−100 to 100",
             Self::Yield => "0 to 100",
@@ -112,6 +123,7 @@ impl Field {
     fn accepts(self, value: &str) -> bool {
         let (max, extra) = match self {
             Self::AsOf | Self::Through => (10, "-"),
+            Self::FromUtc | Self::ThroughUtc => (20, "-:TZtz"),
             Self::Instrument => (28, ":&_.-"),
             Self::Rate => (14, ".-"),
             Self::Yield => (14, "."),
@@ -129,7 +141,8 @@ impl Field {
 pub struct Form {
     pub path: Option<PathBuf>,
     pub calendar: CalendarFilter,
-    values: [String; 5],
+    pub crypto_key: Option<String>,
+    values: [String; 7],
 }
 
 impl Form {
@@ -163,11 +176,13 @@ impl Form {
     }
 
     fn complete(&self, panel: Panel, demo: bool) -> bool {
-        (demo || self.path.is_some()) && panel.fields().iter().all(|f| !self.value(*f).is_empty())
+        (demo || self.path.is_some())
+            && (panel == Panel::Crypto || panel.fields().iter().all(|f| !self.value(*f).is_empty()))
     }
 }
 
 pub enum Sheet {
+    Crypto(crate::desk::crypto::Collection),
     Movers(Box<Market>),
     Breadth(Overview),
     Macro(Vec<Observation>),
@@ -180,6 +195,7 @@ impl Sheet {
     pub fn len(&self, members: bool) -> usize {
         match self {
             Self::Movers(r) => r.report.active.len(),
+            Self::Crypto(r) => r.markets.len(),
             Self::Breadth(r) if members => r.rows.len(),
             Self::Breadth(r) => r.sectors.len(),
             Self::Macro(rows) => rows.len(),
@@ -198,6 +214,9 @@ pub struct Query {
 
 impl Query {
     pub fn read(&self, db: Option<&Database>) -> Result<Sheet> {
+        if self.panel == Panel::Crypto {
+            return crate::desk::crypto::Collection::read(&self.form, self.demo).map(Sheet::Crypto);
+        }
         if self.demo {
             ensure!(
                 self.form.path.is_none(),
@@ -232,6 +251,7 @@ impl Query {
         validate_date(as_of).context("As of")?;
         let instrument = || normalize_instrument(self.form.value(Instrument));
         match self.panel {
+            Panel::Crypto => unreachable!("separate UTC spot reader"),
             Panel::Movers | Panel::Breadth => {
                 // A common prior session requires only the final two eligible
                 // observations per instrument. Never collect all price history.
@@ -304,7 +324,8 @@ impl Query {
 pub struct Explorer {
     pub links: crate::desk::Links,
     pub panel: Option<Panel>,
-    forms: [Option<Form>; 5],
+    forms: [Option<Form>; 6],
+    pub crypto: crate::desk::crypto::Viewer,
     pub sheet: Option<Sheet>,
     pub field: Option<Field>,
     pub replace: bool,
@@ -344,6 +365,7 @@ impl Explorer {
     pub fn clear(&mut self) {
         self.sheet = None;
         self.navigation = Navigation::default();
+        self.crypto = Default::default();
         self.at = 0;
     }
 
@@ -365,7 +387,20 @@ impl Explorer {
         self.form_mut().calendar = filter;
     }
 
+    pub fn clear_utc(&mut self) {
+        self.form_mut().values[Field::FromUtc as usize].clear();
+        self.form_mut().values[Field::ThroughUtc as usize].clear();
+    }
+
+    pub fn pin_crypto(&mut self, key: String) {
+        self.form_mut().crypto_key = Some(key);
+    }
+
     pub fn choose(&mut self, path: Option<PathBuf>) {
+        if self.panel == Some(Panel::Crypto) {
+            self.form_mut().crypto_key = None;
+            self.crypto = Default::default();
+        }
         self.link_result(false);
         self.clear();
         self.field = None;

@@ -37,7 +37,7 @@ fn item(
 }
 
 impl Desk {
-    fn board_field(&self, field: Field, cx: &Context<Self>) -> Div {
+    pub(super) fn board_field(&self, field: Field, cx: &Context<Self>) -> Div {
         let state = &self.explorer;
         let value = state.form().value(field);
         let editing = state.field == Some(field);
@@ -50,7 +50,11 @@ impl Desk {
         let input = row()
             .id(field.label())
             .h(px(26.))
-            .w(px(104.))
+            .w(px(if matches!(field, Field::FromUtc | Field::ThroughUtc) {
+                174.
+            } else {
+                104.
+            }))
             .px_2()
             .gap_1()
             .cursor(CursorStyle::IBeam)
@@ -108,6 +112,15 @@ impl Desk {
             .children(
                 tabs.map(|(p, name)| tiny(name, name, Action::Panel(Some(p)), p == panel, cx)),
             )
+            .when(market, |s| {
+                s.child(tiny(
+                    "crypto-board",
+                    "Crypto spot",
+                    Action::Panel(Some(Panel::Crypto)),
+                    false,
+                    cx,
+                ))
+            })
             .child(spacer())
             .when(self.view.demo, |s| s.child(caption("Synthetic demo")))
             .when(!self.view.demo, |s| {

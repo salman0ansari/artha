@@ -3,6 +3,7 @@
 mod board;
 mod charting;
 mod company;
+mod crypto;
 mod inspector;
 mod launcher;
 mod monitor;

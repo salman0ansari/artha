@@ -1,5 +1,6 @@
 //! Private, local SQLite workspace. No downloads or automatic demo rows.
 //! All imports commit or roll back as a unit, including source associations.
+mod coverage;
 mod csv;
 mod demo;
 
@@ -17,6 +18,7 @@ use std::{
 };
 
 pub const DEMO_SOURCE: &str = "Synthetic demo";
+pub use coverage::{CoverageStatus, InstrumentCoverage, MAX_COVERAGE_ROWS, MarketCoverage};
 pub use csv::CSV_HEADER;
 
 /// Merely resolving the path never writes to disk.

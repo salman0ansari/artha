@@ -53,6 +53,15 @@ cargo run --locked -- --db prices.sqlite3 watch add focus NSE:ALPHA
 cargo run --locked -- --db prices.sqlite3 --json quote NSE:ALPHA
 ```
 
+Check which symbols actually have enough history before running a screen or opening a stale chart:
+
+```bash
+cargo run --locked -- --db prices.sqlite3 coverage --watchlist focus --as-of 2025-01-02
+cargo run --locked -- --demo --json coverage --limit 5
+```
+
+Coverage uses the latest session stored in the workspace, not an exchange clock. A missed or unimported session is not a live-price delay estimate. Add `--json` to consume the bounded rows and full-scope counts programmatically.
+
 See [local workspace and CSV rules](docs/local-workspace.md) for details. Dates are ISO calendar dates. Import prices are decimal INR; stored prices are integer paise. Calculated indicators in paise can be fractional. Exact duplicate bars are safe to re-import. Contradictory rows abort the batch. A displayed price is dated history, never a statement about what you can trade at now.
 
 ## What works
@@ -68,7 +77,7 @@ See [local workspace and CSV rules](docs/local-workspace.md) for details. Dates 
 | Workspace | Named chart views and optional extractive local report notes |
 | Offline workflow | SQLite workspace, CSV import, JSON CLI output and explicitly synthetic demo |
 
-Use the [source guide](docs/data-sources.md) for permitted local imports and [screen expressions](crates/analytics/QUERY.md) to build a custom filter. The [research fixtures](crates/research/README.md) show the filings and calendar format.
+Use the [no-subscription roadmap](docs/free-terminal-roadmap.md) and [source guide](docs/data-sources.md) for permitted local imports and [screen expressions](crates/analytics/QUERY.md) to build a custom filter. The [research fixtures](crates/research/README.md) show the filings and calendar format.
 
 Simulation is for research. It does not send orders, estimate execution quality, or make recommendations.
 

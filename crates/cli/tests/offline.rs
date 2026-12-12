@@ -256,3 +256,27 @@ fn named_chart_view_reads_do_not_create_and_save_never_clobbers() {
     ok(artha(&market, &["view", "delete", "Opening bell"]));
     assert!(!market.exists());
 }
+
+#[test]
+fn coverage_is_local_bounded_and_labels_last_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("not-created.sqlite3");
+    let r = json(artha(
+        &path,
+        &[
+            "--demo",
+            "--json",
+            "coverage",
+            "--as-of",
+            "2025-02-03",
+            "--limit",
+            "1",
+        ],
+    ));
+    assert_eq!(r["synthetic_demo"], true);
+    assert_eq!(r["data"]["as_of"], "2025-02-03");
+    assert!(r["data"]["instruments"].as_u64().unwrap() > 1);
+    assert_eq!(r["data"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(r["data"]["rows"][0]["latest_sources"][0], "Synthetic demo");
+    assert!(!path.exists());
+}

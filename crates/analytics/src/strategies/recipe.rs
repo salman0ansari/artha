@@ -56,20 +56,26 @@ impl RecipeBundle {
         );
         let bundle: Self =
             serde_json::from_slice(raw).context("invalid declarative strategy bundle")?;
+        bundle.validate()?;
+        Ok(bundle)
+    }
+
+    // Also needed for typed bundles built without the file decoder.
+    pub(super) fn validate(&self) -> Result<()> {
         ensure!(
-            bundle.version == VERSION,
+            self.version == VERSION,
             "unsupported strategy bundle version"
         );
         ensure!(
-            valid_id(&bundle.id) && valid_label(&bundle.name),
+            valid_id(&self.id) && valid_label(&self.name),
             "invalid bundle name or ID"
         );
         ensure!(
-            (1..=MAX_RECIPES).contains(&bundle.strategies.len()),
+            (1..=MAX_RECIPES).contains(&self.strategies.len()),
             "bundle needs 1 to {MAX_RECIPES} recipes"
         );
         let mut ids = HashSet::new();
-        for entry in &bundle.strategies {
+        for entry in &self.strategies {
             ensure!(
                 valid_id(&entry.id) && valid_label(&entry.label),
                 "invalid recipe label or ID"
@@ -78,7 +84,7 @@ impl RecipeBundle {
             entry.strategy.minimum_bars()?;
             entry.config.validate()?;
         }
-        Ok(bundle)
+        Ok(())
     }
 
     pub fn read(path: &Path) -> Result<Self> {

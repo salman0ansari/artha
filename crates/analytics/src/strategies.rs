@@ -9,6 +9,7 @@ mod candle;
 mod engine;
 mod recipe;
 mod signals;
+pub mod walk_forward;
 
 pub use candle::{PriceCandle, daily_signals};
 pub use engine::{SimulationConfig, SimulationReport, SimulationResult, simulate};

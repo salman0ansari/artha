@@ -1,4 +1,5 @@
 //! Explicit, bounded declarative strategy recipes. They are data, never code.
+mod walk_forward;
 use crate::{Output, workspace};
 use anyhow::{Context, Result, ensure};
 use artha_analytics::basket::{
@@ -26,6 +27,8 @@ struct ComparisonRow<'a> {
 
 #[derive(Subcommand)]
 pub enum Lab {
+    /// Select fixed equity parameters on expanding past windows; test on disjoint holdouts.
+    WalkForward(walk_forward::Args),
     /// Compare same-session historical instruments in a long-only basket.
     Basket(BasketArgs),
     /// List built-in strategy recipes and their default parameters.
@@ -250,6 +253,7 @@ impl Dataset {
 
 pub fn run(command: Lab, db: Option<PathBuf>, out: &Output) -> Result<()> {
     match command {
+        Lab::WalkForward(args) => walk_forward::run(args, db, out),
         Lab::Basket(args) => run_basket(args, db, out),
         Lab::List => {
             let presets = Strategy::presets();

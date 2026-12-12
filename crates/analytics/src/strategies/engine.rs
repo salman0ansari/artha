@@ -104,9 +104,9 @@ pub fn simulate(
         strategy.name()
     );
     validate_series(bars)?;
-    let result = replay(bars, strategy, config)?;
+    let result = replay(bars, strategy, config, &[])?;
     let buy_and_hold =
-        replay(bars, Strategy::BuyAndHold, config).context("buy-and-hold benchmark")?;
+        replay(bars, Strategy::BuyAndHold, config, &[]).context("buy-and-hold benchmark")?;
     // An integer difference retains small spreads even at very high prices.
     let excess_return_pp = 100.0
         * (result.ending_equity_paise - buy_and_hold.ending_equity_paise) as f64
@@ -124,8 +124,26 @@ pub fn simulate(
     })
 }
 
-fn replay(bars: &[Bar], strategy: Strategy, config: &SimulationConfig) -> Result<SimulationResult> {
+/// Callers validate the complete ordered history and execution parameters
+/// first. A warm-up, if present, is the prefix immediately before `bars`.
+/// Warm indicators, never cash or positions. Only the final prefix close
+/// can leave a fresh entry for the next (first scored) open.
+pub(super) fn replay(
+    bars: &[Bar],
+    strategy: Strategy,
+    config: &SimulationConfig,
+    warmup: &[Bar],
+) -> Result<SimulationResult> {
     let mut signal = model(strategy);
+    let mut decide = |bar: &Bar| {
+        signal(Observation {
+            open: bar.open_paise,
+            high: bar.high_paise,
+            low: bar.low_paise,
+            close: bar.close_paise,
+            volume: bar.volume,
+        })
+    };
     let mut account = Holdings {
         cash: config.initial_cash_paise,
         shares: 0,
@@ -136,6 +154,9 @@ fn replay(bars: &[Bar], strategy: Strategy, config: &SimulationConfig) -> Result
         slippage_bps: config.slippage_bps,
     };
     let mut pending: Option<(Side, &str)> = None;
+    for bar in warmup {
+        pending = (decide(bar) == Some(Side::Buy)).then_some((Side::Buy, bar.date.as_str()));
+    }
     let mut peak = account.cash;
     let mut ending = account.cash;
     let mut entry_cash = account.cash;
@@ -194,13 +215,7 @@ fn replay(bars: &[Bar], strategy: Strategy, config: &SimulationConfig) -> Result
             equity_paise: ending,
         });
 
-        let decision = signal(Observation {
-            open: bar.open_paise,
-            high: bar.high_paise,
-            low: bar.low_paise,
-            close: bar.close_paise,
-            volume: bar.volume,
-        });
+        let decision = decide(bar);
         pending = match (decision, account.shares == 0) {
             (Some(Side::Buy), true) => Some((Side::Buy, bar.date.as_str())),
             (Some(Side::Sell), false) => Some((Side::Sell, bar.date.as_str())),

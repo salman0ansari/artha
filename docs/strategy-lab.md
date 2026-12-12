@@ -2,6 +2,8 @@
 
 The lab compares transparent rules on one dated price history. Every input is an authorized local dataset or an explicitly synthetic fixture. The lab cannot place orders, access brokerage credentials or run executable plugins. The installed Artha binary applies the rules.
 
+For a fixed parameter grid and later, non-overlapping holdouts, see [Walk-forward tests](walk-forward.md).
+
 ## Try the bundled recipe set
 
 ```sh

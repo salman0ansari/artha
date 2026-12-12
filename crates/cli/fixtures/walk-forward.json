@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "momentum-grid",
+  "name": "Momentum over three fixed observation windows",
+  "strategies": [
+    {
+      "id": "five",
+      "label": "Five observed sessions",
+      "strategy": { "type": "momentum", "period": 5, "threshold_bps": 0 },
+      "config": { "initial_cash_paise": 1000000, "allocation_bps": 10000, "fee_bps": 10, "slippage_bps": 5 }
+    },
+    {
+      "id": "ten",
+      "label": "Ten observed sessions",
+      "strategy": { "type": "momentum", "period": 10, "threshold_bps": 0 },
+      "config": { "initial_cash_paise": 1000000, "allocation_bps": 10000, "fee_bps": 10, "slippage_bps": 5 }
+    },
+    {
+      "id": "twenty",
+      "label": "Twenty observed sessions",
+      "strategy": { "type": "momentum", "period": 20, "threshold_bps": 0 },
+      "config": { "initial_cash_paise": 1000000, "allocation_bps": 10000, "fee_bps": 10, "slippage_bps": 5 }
+    }
+  ]
+}

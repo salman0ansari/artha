@@ -123,6 +123,10 @@ Other Linux architectures, macOS and Windows need separate native builds,
 packaging, runtime and accessibility checks. This procedure supplies no
 binaries or compatibility claims for those targets.
 
+## Verification coverage
+
+Synthetic Linux X11/Xvfb smoke covered the native chart, research, portfolio, and report paths. Independent native Wayland smoke with a private headless compositor and software Vulkan confirmed keyboard navigation, a compact resize, the separate book viewers, and a dated report at 1× and 2× scale. A repeat export did not overwrite the first report, and demo runs did not create workspace or ledger files. These were native development builds, not hardware-driver coverage, and do not verify a graphical desktop portal or screen-reader behavior.
+
 ## 5. Uninstall or roll back
 
 Close Artha. Remove only the files installed in step 3. If a checksum fails,

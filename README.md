@@ -17,7 +17,7 @@ Research by instrument, see where each price came from, and keep your workspace 
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> · <a href="#your-data">Your data</a> · <a href="#what-works">What works</a> · <a href="#road-to-v1">Road to v1</a>
+  <a href="#quick-start">Quick start</a> · <a href="#desktop-preview">Desktop preview</a> · <a href="#your-data">Your data</a> · <a href="#what-works">What works</a> · <a href="#road-to-v1">Road to v1</a>
 </p>
 
 ## Quick start
@@ -37,6 +37,19 @@ On Linux with the desktop build dependencies installed, open the same synthetic 
 sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev
 cargo run --locked -p artha-desktop -- --demo
 ```
+
+## Desktop preview
+
+These are native Linux captures from the synthetic demo, not live quotes or a design mockup.
+
+![Artha’s native Desk with a watchlist, daily candlesticks, relative performance, filings, and headlines](docs/screenshots/desk.webp)
+
+<details>
+<summary>Strategy Lab · Equity, drawdown and simulated fills</summary>
+
+![Artha’s native Strategy Lab showing an offline JSON recipe replay with benchmark, fees, slippage, and fills](docs/screenshots/strategy-lab.webp)
+
+</details>
 
 ## Your data
 
@@ -71,7 +84,9 @@ See [local workspace and CSV rules](docs/local-workspace.md) for details. Dates 
 | --- | --- |
 | Market | Local NSE/BSE daily OHLCV, source labels, watchlists and historical desktop charts |
 | Analytics | Session returns, SMA, EMA, RSI, MACD, and latest-session screens |
-| Simulation | Moving-average backtests filled at the next observed open, with configurable simulated costs |
+| Simulation | 40 built-in strategies, native Strategy Lab, declarative local JSON recipes, and configurable next-open costs |
+| Basket replay | Equal weight and top-N momentum with a named benchmark, same-session alignment and an audited fill ledger |
+| Crypto | Exact local candles, native charting and optional offline fractional daily spot replay in the CLI |
 | Research | Local AMFI/Upstox file inspection, point-in-time filings and event calendar |
 | Ledger | Independent manual portfolio and paper books with dated close marks and a read-only native view |
 | Market research | Session breadth and sectors, dated macro observations, model-based option chains, Markdown export |
@@ -80,7 +95,7 @@ See [local workspace and CSV rules](docs/local-workspace.md) for details. Dates 
 
 Use the [no-subscription roadmap](docs/free-terminal-roadmap.md) and [source guide](docs/data-sources.md) for permitted local imports and [screen expressions](crates/analytics/QUERY.md) to build a custom filter. The [research fixtures](crates/research/README.md) show the filings and calendar format.
 
-Simulation is for research. It does not send orders, estimate execution quality, or make recommendations.
+The Lab and replay engines work offline with explicitly eligible local data or the synthetic demo. Intraday candles aren't supported in daily spot replay. Simulations don't send orders, estimate execution quality, or make recommendations.
 
 ### Research and paper ledger
 

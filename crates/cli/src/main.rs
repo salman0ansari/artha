@@ -115,11 +115,7 @@ enum Command {
         as_of: String,
     },
     /// Show locally supplied future events known on a cutoff date.
-    Calendar {
-        file: PathBuf,
-        as_of: String,
-        through: String,
-    },
+    Calendar(research::Calendar),
     /// Track manually recorded portfolio fills or a separate paper account.
     Ledger {
         #[arg(long, value_enum, default_value = "portfolio")]
@@ -270,11 +266,7 @@ fn run(cli: Cli) -> Result<()> {
             instrument,
             as_of,
         } => return research::fundamentals(&file, &instrument, &as_of, &output),
-        Command::Calendar {
-            file,
-            as_of,
-            through,
-        } => return research::calendar(&file, &as_of, &through, &output),
+        Command::Calendar(args) => return research::calendar(args, cli.db, &output),
         Command::Ledger { book, command } => {
             return research::ledger(command, book, cli.db, &output);
         }
@@ -309,7 +301,7 @@ fn run(cli: Cli) -> Result<()> {
         | Command::Crypto { .. }
         | Command::Source { .. }
         | Command::Fundamentals { .. }
-        | Command::Calendar { .. }
+        | Command::Calendar(..)
         | Command::Ledger { .. } => unreachable!("handled before opening the workspace"),
         Command::Import { file } => {
             let report = db.import_csv(

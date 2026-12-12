@@ -61,3 +61,5 @@ impl Window {
         (self.values.len() == self.period).then_some(self.sum)
     }
 }
+
+pub mod strategies;

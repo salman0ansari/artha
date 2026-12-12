@@ -70,7 +70,7 @@ pub struct Backtest {
     pub skipped_entries: usize,
 }
 
-fn amount(value: i128) -> Result<i64> {
+pub(super) fn amount(value: i128) -> Result<i64> {
     ensure!(value >= 0, "negative cash balance");
     i64::try_from(value).context("paper amount exceeds paise range")
 }
@@ -80,20 +80,28 @@ fn ceil_bps(value: i128) -> i128 {
 }
 
 #[derive(Default)]
-struct Holdings {
-    cash: i64,
-    shares: u64,
+pub(super) struct Holdings {
+    pub(super) cash: i64,
+    pub(super) shares: u64,
+}
+
+/// Shared execution policy for the legacy crossover and the strategy suite.
+#[derive(Clone, Copy)]
+pub(super) struct Execution {
+    pub(super) fee_bps: u32,
+    pub(super) slippage_bps: u32,
+    pub(super) allocation_bps: u32,
 }
 
 impl Holdings {
     // No access to this bar's close, range, volume, or any subsequent price.
-    fn execute(
+    pub(super) fn execute(
         &mut self,
         side: Side,
         signal_date: &str,
         date: &str,
         open: i64,
-        config: &BacktestConfig,
+        config: Execution,
     ) -> Result<Option<Trade>> {
         let slip = i128::from(config.slippage_bps);
         let rate = i128::from(config.fee_bps);
@@ -105,7 +113,8 @@ impl Holdings {
         let shares = match side {
             Side::Buy => {
                 // Integer cash >= gross + ceil(gross * rate / 10000).
-                let budget = i128::from(self.cash) * BPS / (BPS + rate);
+                let allocated = i128::from(self.cash) * i128::from(config.allocation_bps) / BPS;
+                let budget = allocated * BPS / (BPS + rate);
                 u64::try_from(budget / i128::from(fill))?
             }
             Side::Sell => self.shares,
@@ -159,6 +168,11 @@ pub fn backtest(bars: &[Bar], config: &BacktestConfig) -> Result<Backtest> {
         cash: config.initial_cash_paise,
         shares: 0,
     };
+    let execution = Execution {
+        fee_bps: config.fee_bps,
+        slippage_bps: config.slippage_bps,
+        allocation_bps: 10_000,
+    };
     let mut fast = Window::new(config.fast);
     let mut slow = Window::new(config.slow);
     let mut previous = None;
@@ -173,7 +187,7 @@ pub fn backtest(bars: &[Bar], config: &BacktestConfig) -> Result<Backtest> {
     for bar in bars {
         if let Some((side, signal_date)) = pending.take() {
             if let Some(trade) =
-                account.execute(side, signal_date, &bar.date, bar.open_paise, config)?
+                account.execute(side, signal_date, &bar.date, bar.open_paise, execution)?
             {
                 trades.push(trade);
             } else {

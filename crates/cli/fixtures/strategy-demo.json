@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "id": "demo-swing",
+  "name": "Synthetic swing-strategy comparison",
+  "strategies": [
+    {"id":"trend","label":"20-session moving average crossover","strategy":{"type":"sma_cross","fast":5,"slow":20}},
+    {"id":"mean-reversion","label":"RSI range reversion","strategy":{"type":"rsi","period":14,"oversold":30,"overbought":70}},
+    {"id":"hold","label":"Buy and hold","strategy":{"type":"buy_and_hold"}}
+  ]
+}

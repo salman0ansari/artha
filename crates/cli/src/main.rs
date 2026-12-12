@@ -1,4 +1,5 @@
 mod crypto;
+mod lab;
 #[cfg(feature = "upstox")]
 mod live;
 mod local;
@@ -122,6 +123,11 @@ enum Command {
         book: research::LedgerBook,
         #[command(subcommand)]
         command: research::LedgerCommand,
+    },
+    /// Audit and run historical declarative strategy recipes.
+    Lab {
+        #[command(subcommand)]
+        command: lab::Lab,
     },
     /// Run a long-only moving-average simulation. Does not send orders.
     Backtest {
@@ -257,6 +263,7 @@ fn run(cli: Cli) -> Result<()> {
             return local::summarize(file, &model, port, &output);
         }
         Command::Market { command } => return market::market(command, cli.db, &output),
+        Command::Lab { command } => return lab::run(command, cli.db, &output),
         Command::Crypto { command } => return crypto::run(command, &output),
         Command::Source { command } => return research::source(command, cli.db, &output),
         #[cfg(feature = "upstox")]
@@ -298,6 +305,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Path
         | Command::View { .. }
         | Command::Market { .. }
+        | Command::Lab { .. }
         | Command::Crypto { .. }
         | Command::Source { .. }
         | Command::Fundamentals { .. }

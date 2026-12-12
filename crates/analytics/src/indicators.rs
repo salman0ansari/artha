@@ -30,7 +30,7 @@ pub fn indicators(bars: &[Bar]) -> Result<Vec<Indicators>> {
 
 // First n observations seed an arithmetic mean. Wilder smoothing uses
 // alpha = 1 / n; the usual EMA uses alpha = 2 / (n + 1).
-struct Smooth {
+pub(super) struct Smooth {
     period: usize,
     alpha: f64,
     remaining: usize,
@@ -38,7 +38,7 @@ struct Smooth {
 }
 
 impl Smooth {
-    fn new(period: usize, wilder: bool) -> Self {
+    pub(super) fn new(period: usize, wilder: bool) -> Self {
         Self {
             period,
             remaining: period,
@@ -51,7 +51,7 @@ impl Smooth {
         }
     }
 
-    fn push(&mut self, observation: f64) -> Option<f64> {
+    pub(super) fn push(&mut self, observation: f64) -> Option<f64> {
         if self.remaining == 0 {
             self.value += self.alpha * (observation - self.value);
         } else {
@@ -70,7 +70,7 @@ impl Smooth {
 // floating-point prices. Seed the deviation in integer paise. After that,
 // d(t) = (1 - alpha) * (d(t-1) - change(t)). This preserves tiny changes
 // both near the edge of i64 and after a very large price discontinuity.
-struct Deviation {
+pub(super) struct Deviation {
     period: usize,
     remaining: usize,
     sum: i128,
@@ -78,7 +78,7 @@ struct Deviation {
 }
 
 impl Deviation {
-    fn new(period: usize) -> Self {
+    pub(super) fn new(period: usize) -> Self {
         Self {
             period,
             remaining: period,
@@ -87,7 +87,7 @@ impl Deviation {
         }
     }
 
-    fn push(&mut self, price: i64, change: i64) -> Option<f64> {
+    pub(super) fn push(&mut self, price: i64, change: i64) -> Option<f64> {
         if self.remaining > 0 {
             self.sum += i128::from(price);
             self.remaining -= 1;

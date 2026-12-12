@@ -43,23 +43,16 @@ pub fn snapshot<const N: usize, K: Ord, T>(
     as_of: &str,
     decode: Decoder<N, K, T>,
 ) -> Result<Vec<T>> {
-    let mut lines = text.strip_prefix('\u{feff}').unwrap_or(text).lines();
-    ensure!(lines.next() == Some(header), "expected header {header}");
     let mut history = BTreeMap::new();
-    for (i, line) in lines.enumerate() {
-        ensure!(i < MAX_ROWS, "research CSV exceeds 50000 records");
-        let line_number = i + 2;
-        let (key, known, row) = fields(line)
-            .and_then(decode)
-            .with_context(|| format!("research CSV line {line_number}"))?;
-        validate_date(&known)
-            .with_context(|| format!("invalid publication date at line {line_number}"))?;
+    records(text, header, |fields| {
+        let (key, known, row) = decode(fields)?;
+        validate_date(&known).context("invalid publication date")?;
         ensure!(
             history.insert((key, known), row).is_none(),
-            "ambiguous same-day revision at line {line_number}"
+            "ambiguous same-day revision"
         );
-    }
-    ensure!(!history.is_empty(), "no research records");
+        Ok(())
+    })?;
     let mut selected = Vec::new();
     let mut last = None;
     for ((key, known), row) in history.into_iter().rev() {
@@ -69,6 +62,28 @@ pub fn snapshot<const N: usize, K: Ord, T>(
         }
     }
     Ok(selected)
+}
+
+// Validate the entire input before any date, symbol or page filter. Keep the
+// same bounded CSV dialect for daily revisions and timestamped references.
+pub fn records<const N: usize>(
+    text: &str,
+    header: &str,
+    mut visit: impl FnMut([String; N]) -> Result<()>,
+) -> Result<()> {
+    ensure!(text.len() <= MAX_BYTES, "research CSV exceeds 8 MiB");
+    let mut lines = text.strip_prefix('\u{feff}').unwrap_or(text).lines();
+    ensure!(lines.next() == Some(header), "expected header {header}");
+    let mut count = 0;
+    for line in lines {
+        ensure!(count < MAX_ROWS, "research CSV exceeds 50000 records");
+        count += 1;
+        fields(line)
+            .and_then(&mut visit)
+            .with_context(|| format!("research CSV line {}", count + 1))?;
+    }
+    ensure!(count != 0, "no research records");
+    Ok(())
 }
 
 // One record per physical line. Support CSV quoting and doubled quotation

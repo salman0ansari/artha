@@ -1,0 +1,12 @@
+instrument,published_at_utc,issuer,publisher,headline,link
+NSE:ALPHA,2025-08-15T09:00:00Z,Alpha,Synthetic filings,Board publishes the agenda for its next meeting,https://example.com/alpha/agenda
+BSE:900001,2025-08-15T06:10:00Z,Delta,Synthetic filings,Annual meeting notice now includes a voting timetable,https://example.com/delta/vote
+NSE:DEMO,2025-08-15T09:25:00Z,Demo,Synthetic wire,Packaging line begins its first trial run,https://example.com/demo/trial
+NSE:ALPHA,2025-08-15T09:00:00.125Z,Alpha,Synthetic wire,"New maintenance window announced for units 2, 3 and 4",https://example.com/alpha/maintenance
+NSE:ALPHA,2025-08-12T05:30:00Z,Alpha,Synthetic filings,Results briefing moved to 28 August,https://example.com/alpha/briefing
+NSE:ALPHA,2025-05-09T07:10:00Z,Alpha,Synthetic filings,Board approves the second phase of its factory expansion,https://example.com/alpha/expansion
+NSE:ALPHA,2025-05-08T09:50:00Z,Alpha,Synthetic wire,First shipments leave the new assembly unit,https://example.com/alpha/shipments
+NSE:ALPHA,2025-05-06T03:45:00Z,Alpha,Synthetic filings,New assembly unit completes trial production,https://example.com/alpha/production
+NSE:BETA,2025-05-08T07:15:00Z,Beta,Synthetic filings,Board sets a date for its annual results briefing,https://example.com/beta/briefing
+NSE:GAMMA,2025-05-07T05:20:00Z,Gamma,Synthetic wire,New distribution hub opens in Pune,https://example.com/gamma/hub
+BSE:900001,2025-05-09T08:20:00Z,Delta,Synthetic filings,Directors approve a supplier review,https://example.com/delta/review

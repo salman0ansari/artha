@@ -36,6 +36,49 @@ impl Database {
         Ok(bars)
     }
 
+    /// Get one coherent historical snapshot for a basket. Each symbol must
+    /// pass the same simulated-use provenance gate as the single-symbol lab.
+    pub fn simulation_basket(&self, symbols: &[String]) -> Result<Vec<Vec<Bar>>> {
+        use std::collections::BTreeSet;
+
+        ensure!(
+            (2..=64).contains(&symbols.len()),
+            "expected 2 to 64 basket instruments"
+        );
+        let mut keys = BTreeSet::new();
+        for symbol in symbols {
+            ensure!(
+                keys.insert(normalize_instrument(symbol)?),
+                "duplicate basket instrument"
+            );
+        }
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Deferred)?;
+        let mut n = 0usize;
+        let mut output = Vec::with_capacity(keys.len());
+        {
+            let mut stmt = tx.prepare(
+                "SELECT instrument,date,open_paise,high_paise,low_paise,close_paise,volume
+                 FROM bars WHERE instrument=?1 ORDER BY date",
+            )?;
+            for key in keys {
+                ensure!(
+                    !restricted(&tx, &key, None)?,
+                    "NSE website observations are not available for simulation"
+                );
+                let mut history = Vec::new();
+                for row in stmt.query_and_then([key], checked_bar)? {
+                    n += 1;
+                    ensure!(n <= 100_000, "basket data exceeds 100000 observed rows");
+                    history.push(row?);
+                }
+                ensure!(!history.is_empty(), "a selected instrument has no history");
+                output.push(history);
+            }
+        }
+        tx.commit()?;
+        Ok(output)
+    }
+
     /// A paper-book close must not fall back to an older price when the
     /// actual latest observation is research-only.
     pub fn simulation_close(&self, symbol: &str) -> Result<SimulationClose> {

@@ -4,7 +4,7 @@ From the repository root, run `cargo run --locked -p artha-desktop -- --demo` fo
 
 | Ctrl / Cmd | View | Local input |
 | --- | --- | --- |
-| 1 | Chart | Import or drop a [daily price CSV](../../docs/local-workspace.md) into the workspace. |
+| 1 | Desk | Import or drop a [daily price CSV](../../docs/local-workspace.md) into the workspace. |
 | 2 | Market → Breadth | Select a [sector mapping](../overview/README.md) for local prices. Switch between sectors and the ranked instruments. |
 | 3 | Market → Macro & flows | Select a [dated observation file](../overview/README.md). |
 | 4 | Research → Filings | Select [fundamentals](../research/README.md) and enter a canonical instrument key. |
@@ -14,17 +14,21 @@ From the repository root, run `cargo run --locked -p artha-desktop -- --demo` fo
 | 8 | Paper | Read the separate hypothetical book after explicit confirmation. |
 | E | Chart → Report | Preview the chosen observation, then explicitly export a new Markdown file. |
 
-In Market and Research, **Choose CSV**, Ctrl/Cmd+O or a single dropped CSV selects a read-only source for that panel. It does not import bars. Use local UTF-8 inputs (8 MiB / 50,000 rows maximum). Only the Chart tab accepts price imports. The selected file is reread on Apply and when returning to a complete panel. Panel inputs stay in memory; switching between demo and local mode clears them.
+In Market and Research, **Choose CSV**, Ctrl/Cmd+O or a single dropped CSV selects a read-only source for that panel. It does not import bars. Use local UTF-8 inputs (8 MiB / 50,000 rows maximum). Only the Desk accepts price imports. The selected file is reread on Apply and when returning to a complete panel. Validated filing and calendar inputs are also reread on desk selection or refresh, never when moving the crosshair. Clear the panel source to unlink it. Panel inputs stay in memory; switching between demo and local mode clears them.
 
 - Dates are YYYY-MM-DD at end of day in India. The first local input may start with your chart's instrument or closing date. Check these against the file. Option rates are annual continuously compounded percentages, e.g. `5` means 5%. No rates are assumed for local files.
-- Tab / Shift+Tab selects a field. Type to replace or paste with Ctrl/Cmd+V. Enter applies. Up/down selects the row to inspect; Page Up/Down moves between pages of at most 16 rows. Esc leaves editing, dismisses an error or returns to Chart.
-- In Chart, use `/` to search, Tab to change lists, Space to toggle watching, 1–4 to choose a range and C to switch chart style. Left/right inspects an observation.
+- Tab / Shift+Tab selects a field. Type to replace or paste with Ctrl/Cmd+V. Enter applies. Up/down selects the row to inspect; Page Up/Down moves between pages of at most 16 rows. Esc leaves editing, dismisses an error or returns to the Desk.
+- On the Desk, Ctrl/Cmd+K or `/` searches symbols and commands. Type a key or partial name, use ↑/↓ to choose and Enter to open; Esc cancels without changing the chart. Ctrl/Cmd+F filters the current monitor. Tab changes lists, Space toggles watching, 1–4 change range, C changes chart style and X expands or restores the chart.
+- Click a monitor row, use ↑/↓ or page through the list. The candle plot, volume, technicals, return matrix, history, filings and events follow the selection. Hover either chart, use ←/→ or click a dated history row to inspect an observation. At narrow widths, use Filings and Calendar in the ticker bar.
+- Click another ticker in the returns matrix or press P to choose any imported comparison key, even outside the current monitor page. The launcher also switches between primary and comparison mode with Tab. By default the first other priced ticker on the page is used.
+- Matrix columns use exact dates 1, 5, 20 and 60 observed sessions back from the selected close. The comparison chart rebases both prices to 0% at the first plotted close, with gaps, never fills, for missing peer dates. Spread is the selected period return minus the comparison return in percentage points. Correlation uses paired close returns between consecutive selected observations; flat or insufficient series display —. Comparisons use up to 251 recent observations per peer, not an exchange calendar or total returns.
+- Filings and scheduled events use their own labeled IST research cutoffs, not the chart cursor. The desk shows up to two filing periods/scopes and four upcoming issuer or market-wide events. Open their full panels for detail. Local mode does not fall back to demo disclosures.
 
 Demo mode uses an in-memory market and bundled synthetic research records. The worker briefly materializes those records in private temporary files to run the same parsers as local inputs. Opening a panel in demo never reads a user-selected CSV.
 
 ## Saved chart views
 
-On Chart, click **Saved** or use Ctrl/Cmd+S. Type a name and click **Save new** or press Enter. Only the exact instrument key, session range and chart style are stored. Saving never replaces an existing name. Click a saved row to open it, or use Tab, arrows and Enter. Esc returns to the ordinary list. A missing instrument reports an error rather than opening a similar symbol.
+On the Desk, click **Saved** or use Ctrl/Cmd+S. Type a name and click **Save new** or press Enter. Only the exact instrument key, session range and chart style are stored. Saving never replaces an existing name. Click a saved row to open it, or use Tab, arrows and Enter. Esc returns to the ordinary list. A missing instrument reports an error rather than opening a similar symbol.
 
 Local views are stored in an unencrypted `.views.sqlite3` sidecar next to the market workspace. Viewing an empty collection never creates this file; the first explicit save does. Demo views use an isolated in-memory collection.
 
@@ -36,6 +40,6 @@ Each mark uses the latest locally available close for that instrument, with its 
 
 ## Export a chart observation
 
-On a chart, click **Report…** or press Ctrl/Cmd+E. Inspect the raw Markdown and source labels, then use Previous/Next or the left/right arrows to choose the date. Only the selected instrument's observation, indicators and dated source labels are included. No private book data or settings are attached. Changing the observation clears the destination.
+On a chart, click **Report** or press Ctrl/Cmd+E. Inspect the raw Markdown and source labels, then use Previous/Next or the left/right arrows to choose the date. Only the selected instrument's observation, indicators and dated source labels are included. No private book data or settings are attached. Changing the observation clears the destination.
 
 Select **Choose path…** (Ctrl/Cmd+O) or type/paste an absolute path to a new `.md` file. The native Linux picker needs a running desktop file-chooser portal. If the picker is unavailable, the path field still works. Click **Export Markdown** or use Ctrl/Cmd+Enter to write exactly the previewed report. Existing files are never overwritten. Reports are plaintext: choose a private folder. Esc returns to the chart.

@@ -1,5 +1,6 @@
 //! Artha • local-first research. Optional, explicit Upstox snapshots; no orders.
 mod chart;
+mod desk;
 mod evidence;
 mod presets;
 #[cfg(feature = "upstox")]
@@ -41,6 +42,7 @@ struct Desk {
     candles: bool,
     cursor: Option<usize>,
     hit: chart::Hit,
+    controls: desk::Controls,
 }
 
 #[derive(Clone, Copy)]
@@ -108,6 +110,7 @@ impl Desk {
             candles: true,
             cursor: None,
             hit: Default::default(),
+            controls: Default::default(),
         };
         desk.load(Edit::Browse, cx);
         desk
@@ -124,6 +127,7 @@ impl Desk {
             return;
         }
         let (tx, rx) = oneshot::channel();
+        self.view.links = std::sync::Arc::new(self.explorer.links.clone());
         if self
             .worker
             .try_send(Job::Chart(self.view.clone(), edit, tx))
@@ -183,7 +187,10 @@ impl Desk {
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
                 match result {
-                    Ok(Ok(sheet)) => this.explorer.sheet = Some(sheet),
+                    Ok(Ok(sheet)) => {
+                        this.explorer.link_result(true);
+                        this.explorer.sheet = Some(sheet);
+                    }
                     Ok(Err(err)) => this.error = Some(format!("{err:#}")),
                     Err(_) => this.error = Some("Research worker stopped. Restart Artha.".into()),
                 }
@@ -213,7 +220,7 @@ impl Desk {
     }
 
     fn dropped(&mut self, paths: &ExternalPaths, _: &mut Window, cx: &mut Context<Self>) {
-        if self.loading || self.picking || self.pane.is_some() {
+        if self.loading || self.picking || self.pane.is_some() || self.controls.palette.is_some() {
             return;
         }
         if self.view.demo {
@@ -290,6 +297,7 @@ impl Desk {
             Action::PresetAt(at) => self.presets.select(at),
             Action::Recall(at) => self.recall(at, cx),
             Action::Panel(panel) if !self.loading => {
+                self.controls.expanded = false;
                 self.pane = None;
                 self.presets = Presets::default();
                 self.searching = false;
@@ -300,6 +308,8 @@ impl Desk {
                 self.explorer.enter(panel, self.view.demo, symbol, date);
                 if self.explorer.ready(self.view.demo) {
                     self.research(cx);
+                } else if panel.is_none() && *self.view.links != self.explorer.links {
+                    self.load(Edit::Browse, cx);
                 }
             }
             Action::Focus(field) => self.explorer.focus(field),
@@ -352,6 +362,7 @@ impl Desk {
                 self.pane = None;
                 self.presets = Presets::default();
                 self.explorer = Explorer::default();
+                self.controls = Default::default();
                 self.view = View {
                     demo: !self.view.demo,
                     ..Default::default()
@@ -414,6 +425,9 @@ impl Desk {
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         let cmd = key.modifiers.platform || key.modifiers.control;
+        if self.desk_key(event, cx) {
+            return;
+        }
         let shortcut = match (cmd, key.key.as_str()) {
             (true, "w") => {
                 window.remove_window();

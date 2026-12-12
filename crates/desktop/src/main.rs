@@ -1,5 +1,7 @@
 //! Artha • local-only market research. No credentials or order pathways.
 mod chart;
+mod presets;
+mod research;
 mod store;
 mod ui;
 
@@ -8,6 +10,8 @@ use gpui::{
     App, Application, Bounds, Context, ExternalPaths, FocusHandle, KeyDownEvent, MouseMoveEvent,
     PathPromptOptions, TitlebarOptions, Window, WindowBounds, WindowOptions, prelude::*, px, size,
 };
+use presets::Presets;
+use research::{Explorer, Field, Panel, Query};
 use std::{path::PathBuf, sync::mpsc::SyncSender};
 use store::{Edit, Job, PAGE, Snapshot, View};
 
@@ -16,6 +20,8 @@ struct Desk {
     worker: SyncSender<Job>,
     data: Snapshot,
     view: View,
+    explorer: Explorer,
+    presets: Presets,
     loading: bool,
     queued: bool,
     picking: bool,
@@ -29,6 +35,16 @@ struct Desk {
 
 #[derive(Clone, Copy)]
 enum Action {
+    Presets,
+    NameChart,
+    SaveChart,
+    PresetAt(usize),
+    Recall(usize),
+    Panel(Option<Panel>),
+    Focus(Field),
+    Members(bool),
+    Inspect(usize),
+    Forget,
     Open,
     Switch,
     Refresh,
@@ -58,6 +74,8 @@ impl Desk {
                 demo,
                 ..Default::default()
             },
+            explorer: Explorer::default(),
+            presets: Presets::default(),
             loading: false,
             queued: false,
             picking: false,
@@ -83,7 +101,11 @@ impl Desk {
             return;
         }
         let (tx, rx) = oneshot::channel();
-        if self.worker.try_send((self.view.clone(), edit, tx)).is_err() {
+        if self
+            .worker
+            .try_send(Job::Chart(self.view.clone(), edit, tx))
+            .is_err()
+        {
             self.error = Some("Database worker unavailable. Restart Artha.".into());
             return;
         }
@@ -97,7 +119,10 @@ impl Desk {
                     return;
                 }
                 match result {
-                    Ok(Ok(data)) => {
+                    Ok(Ok(mut data)) => {
+                        if let Some(target) = data.recalled.take() {
+                            this.restore_preset(target);
+                        }
                         this.data = data;
                         this.view.index = this.data.at;
                     }
@@ -112,11 +137,53 @@ impl Desk {
         .detach();
     }
 
-    fn import(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    fn research(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self.explorer.panel else {
+            return;
+        };
+        self.explorer.field = None;
+        self.explorer.clear();
+        self.error = None;
+        let query = Query {
+            panel,
+            demo: self.view.demo,
+            form: self.explorer.form().clone(),
+        };
+        let (tx, rx) = oneshot::channel();
+        if self.worker.try_send(Job::Research(query, tx)).is_err() {
+            self.error = Some("Research worker unavailable. Restart Artha.".into());
+            return;
+        }
+        self.loading = true;
+        cx.spawn(async move |this, cx| {
+            let result = rx.await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading = false;
+                match result {
+                    Ok(Ok(sheet)) => this.explorer.sheet = Some(sheet),
+                    Ok(Err(err)) => this.error = Some(format!("{err:#}")),
+                    Err(_) => this.error = Some("Research worker stopped. Restart Artha.".into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn file_chosen(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.loading || self.view.demo {
             return;
         }
+        if self.explorer.panel.is_some() {
+            self.error = None;
+            self.explorer.choose(Some(path));
+            if self.explorer.ready(false) {
+                self.research(cx);
+            }
+            return;
+        }
         self.searching = false;
+        self.presets = Presets::default();
         self.view = View::default();
         self.data = Snapshot::default();
         self.load(Edit::Import(path), cx);
@@ -127,9 +194,9 @@ impl Desk {
             return;
         }
         if self.view.demo {
-            self.error = Some("Switch to local data to import a CSV.".into());
+            self.error = Some("Switch to local data to use a CSV.".into());
         } else if let [path] = paths.paths() {
-            self.import(path.clone(), cx);
+            self.file_chosen(path.clone(), cx);
         } else {
             self.error = Some("Drop one CSV file at a time.".into());
         }
@@ -137,17 +204,56 @@ impl Desk {
     }
 
     fn action(&mut self, a: Action, cx: &mut Context<Self>) {
-        if self.picking {
+        if self.picking || (self.loading && (self.explorer.panel.is_some() || self.presets.open)) {
             return;
         }
         match a {
+            Action::Presets if !self.loading && self.explorer.panel.is_none() => {
+                self.presets(false, cx)
+            }
+            Action::Refresh if self.presets.open => self.presets(false, cx),
+            Action::NameChart => {
+                self.presets.editing = true;
+                self.presets.saved = false;
+            }
+            Action::SaveChart if self.presets.open => self.presets(true, cx),
+            Action::PresetAt(at) => self.presets.select(at),
+            Action::Recall(at) => self.recall(at, cx),
+            Action::Panel(panel) if !self.loading => {
+                self.presets = Presets::default();
+                self.searching = false;
+                self.error = None;
+                self.cursor = None;
+                let symbol = self.data.selected().map_or("", |r| &r.symbol);
+                let date = self.data.bars.last().map_or("", |r| &r.date);
+                self.explorer.enter(panel, self.view.demo, symbol, date);
+                if self.explorer.ready(self.view.demo) {
+                    self.research(cx);
+                }
+            }
+            Action::Focus(field) => self.explorer.focus(field),
+            Action::Members(members) => {
+                self.explorer.members = members;
+                self.explorer.select(0);
+            }
+            Action::Inspect(at) => self.explorer.select(at),
+            Action::Forget if self.explorer.panel.is_some() && !self.view.demo => {
+                self.explorer.choose(None);
+                self.error = None;
+            }
+            Action::Refresh if self.explorer.panel.is_some() => self.research(cx),
             Action::Open if !self.view.demo && !self.loading => {
                 self.picking = true;
                 let pick = cx.prompt_for_paths(PathPromptOptions {
                     files: true,
                     directories: false,
                     multiple: false,
-                    prompt: Some("Import price CSV".into()),
+                    prompt: Some(
+                        self.explorer
+                            .panel
+                            .map_or("Import price CSV", Panel::prompt)
+                            .into(),
+                    ),
                 });
                 cx.spawn(async move |this, cx| {
                     let paths = pick.await;
@@ -156,7 +262,7 @@ impl Desk {
                         match paths {
                             Ok(Ok(Some(paths))) => {
                                 if let Some(path) = paths.into_iter().next() {
-                                    this.import(path, cx);
+                                    this.file_chosen(path, cx);
                                 }
                             }
                             Ok(Ok(None)) => (),
@@ -172,6 +278,8 @@ impl Desk {
                 .detach();
             }
             Action::Switch if !self.loading => {
+                self.presets = Presets::default();
+                self.explorer = Explorer::default();
                 self.view = View {
                     demo: !self.view.demo,
                     ..Default::default()
@@ -198,6 +306,7 @@ impl Desk {
                 self.load(Edit::Browse, cx);
             }
             Action::Watch(watched) => {
+                self.presets = Presets::default();
                 self.view.watched = watched;
                 self.view.index = 0;
                 self.view.query.clear();
@@ -233,16 +342,74 @@ impl Desk {
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         let cmd = key.modifiers.platform || key.modifiers.control;
-        let n = self.data.bars.len().min(chart::RANGES[self.range] + 1);
-        let i = self.view.index;
-        let action = match (cmd, key.key.as_str()) {
+        let shortcut = match (cmd, key.key.as_str()) {
             (true, "w") => {
                 window.remove_window();
                 return;
             }
-            (true, "o") => Action::Open,
+            (true, "s") => Some(Action::Presets),
+            (true, "o") => Some(Action::Open),
+            (true, "r") => Some(Action::Refresh),
+            (true, "1") => Some(Action::Panel(None)),
+            (true, "2") => Some(Action::Panel(Some(Panel::Breadth))),
+            (true, "3") => Some(Action::Panel(Some(Panel::Macro))),
+            (true, "4") => Some(Action::Panel(Some(Panel::Filings))),
+            (true, "5") => Some(Action::Panel(Some(Panel::Calendar))),
+            (true, "6") => Some(Action::Panel(Some(Panel::Options))),
+            _ => None,
+        };
+        if let Some(action) = shortcut {
+            self.action(action, cx);
+            return;
+        }
+        if self.presets.open {
+            self.preset_key(event, cx);
+            return;
+        }
+        if self.explorer.panel.is_some() {
+            if self.loading || self.picking {
+                return;
+            }
+            let at = self.explorer.at;
+            let page = research::page_size(window.viewport_size().height.into());
+            let editing = self.explorer.field.is_some();
+            match (cmd, key.key.as_str()) {
+                (false, "escape") if editing => self.explorer.field = None,
+                (false, "escape") if self.error.is_some() => self.error = None,
+                (false, "escape") => self.action(Action::Panel(None), cx),
+                (false, "tab") => self.explorer.cycle(key.modifiers.shift),
+                (false, "enter") => self.action(Action::Refresh, cx),
+                (false, "up") => self.explorer.select(at.saturating_sub(1)),
+                (false, "down") => self.explorer.select(at + 1),
+                (false, "pageup") => self.explorer.select(at.saturating_sub(page)),
+                (false, "pagedown") => self.explorer.select(at + page),
+                (true, "a") if editing => self.explorer.replace = true,
+                (true, "v") if editing => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        self.explorer.type_text(Some(text.trim()));
+                        self.error = None;
+                    }
+                }
+                (false, "backspace" | "delete") if editing => {
+                    self.explorer.type_text(None);
+                    self.error = None;
+                }
+                (false, k) if editing => {
+                    let ch = key.key_char.as_deref().unwrap_or(k);
+                    if ch.len() == 1 {
+                        self.explorer.type_text(Some(ch));
+                        self.error = None;
+                    }
+                }
+                _ => return,
+            }
+            cx.notify();
+            return;
+        }
+        let n = self.data.bars.len().min(chart::RANGES[self.range] + 1);
+        let i = self.view.index;
+        let action = match (cmd, key.key.as_str()) {
             (true, "k" | "f") => Action::Search,
-            (true, "r") => Action::Refresh,
             (false, "escape") if self.searching || !self.view.query.is_empty() => Action::Clear,
             (false, "escape") => {
                 self.cursor = None;

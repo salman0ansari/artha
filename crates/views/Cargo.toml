@@ -1,0 +1,13 @@
+[package]
+name = "artha-views"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Private named chart views for local Artha workspaces"
+
+[dependencies]
+anyhow = "1"
+artha-domain = { path = "../domain" }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"

@@ -7,7 +7,7 @@ use artha_domain::Bar;
 use gpui::{Bounds, PathBuilder, Window, canvas, fill, point, prelude::*, px, rgb, rgba, size};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-pub const RANGES: [usize; 4] = [5, 20, 60, 250];
+pub use artha_views::RANGES;
 pub type Hit = Rc<Cell<(f32, f32)>>;
 
 #[derive(Clone)]

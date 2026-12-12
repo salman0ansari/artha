@@ -1,3 +1,4 @@
+mod local;
 mod market;
 mod research;
 
@@ -56,6 +57,20 @@ enum Command {
     Indicators { instrument: String },
     /// Filter each instrument using its latest observed session.
     Screen(ScreenArgs),
+    /// Manage named chart settings in the selected workspace.
+    View {
+        #[command(subcommand)]
+        command: local::View,
+    },
+    /// Highlight existing report metrics with explicitly enabled local-only Ollama.
+    #[cfg(feature = "local-notes")]
+    Note {
+        file: PathBuf,
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        port: Option<u16>,
+    },
     /// Market breadth, macro data, derivatives and local reports.
     Market {
         #[command(subcommand)]
@@ -213,6 +228,11 @@ fn run(cli: Cli) -> Result<()> {
                 writeln!(o, "{}", path.display())
             });
         }
+        Command::View { command } => return local::views(command, cli.db, &output),
+        #[cfg(feature = "local-notes")]
+        Command::Note { file, model, port } => {
+            return local::summarize(file, &model, port, &output);
+        }
         Command::Market { command } => return market::market(command, cli.db, &output),
         Command::Source { command } => return research::source(command, cli.db, &output),
         Command::Fundamentals {
@@ -249,7 +269,10 @@ fn run(cli: Cli) -> Result<()> {
         Database::open(path).context("could not open the local market workspace")?
     };
     match command {
+        #[cfg(feature = "local-notes")]
+        Command::Note { .. } => unreachable!("handled before opening the workspace"),
         Command::Path
+        | Command::View { .. }
         | Command::Market { .. }
         | Command::Source { .. }
         | Command::Fundamentals { .. }

@@ -221,3 +221,38 @@ fn market_report_creates_a_new_local_file_only() {
     assert_eq!(fs::read(&dest).unwrap(), expected);
     assert!(!db.exists());
 }
+
+#[test]
+fn named_chart_view_reads_do_not_create_and_save_never_clobbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let market = dir.path().join("market.sqlite3");
+    let sidecar = dir.path().join("market.sqlite3.views.sqlite3");
+    let empty = json(artha(&market, &["--json", "view", "list"]));
+    assert_eq!(empty["data"].as_array().unwrap().len(), 0);
+    assert!(!sidecar.exists());
+    ok(artha(
+        &market,
+        &[
+            "view",
+            "save",
+            "Opening bell",
+            "NSE:ALPHA",
+            "--sessions",
+            "20",
+            "--style",
+            "line",
+        ],
+    ));
+    assert!(sidecar.is_file());
+    assert!(
+        !artha(&market, &["view", "save", "Opening bell", "NSE:BETA"])
+            .status
+            .success()
+    );
+    let stored = json(artha(&market, &["--json", "view", "show", "Opening bell"]));
+    assert_eq!(stored["data"]["instrument"], "NSE:ALPHA");
+    assert_eq!(stored["data"]["style"], "line");
+    assert_eq!(stored["data"]["sessions"], 20);
+    ok(artha(&market, &["view", "delete", "Opening bell"]));
+    assert!(!market.exists());
+}

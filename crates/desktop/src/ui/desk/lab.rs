@@ -1,7 +1,9 @@
+mod basket;
 mod bundles;
 mod plot;
 
 use super::*;
+use crate::lab::basket::{Command as BasketCommand, Tape as BasketTape};
 use crate::lab::{Command as LabCommand, Lab, MODELS_PER_PAGE, Outcome, title};
 use crate::lab::{Ledger, Unit};
 use artha_analytics::Side;
@@ -146,14 +148,21 @@ fn comparison(out: &Outcome, width: f32) -> Div {
     col()
         .flex_none()
         .child(headers)
+        .child(summary(&r.model, COPPER, &r.result, &r.unit, width))
         .child(summary(
-            &title(r.strategy),
-            COPPER,
-            &r.result,
+            if r.basket.is_some() {
+                "Equal wt. hold"
+            } else {
+                "Buy & hold"
+            },
+            BLUE,
+            &r.buy_and_hold,
             &r.unit,
             width,
         ))
-        .child(summary("Buy & hold", BLUE, &r.buy_and_hold, &r.unit, width))
+        .when_some(r.named(), |s, n| {
+            s.child(summary(&n.instrument, LILAC, &n.result, &r.unit, width))
+        })
 }
 
 impl Desk {
@@ -170,6 +179,7 @@ impl Desk {
         let left = (width * 0.235).clamp(290., 350.);
         let recipes = lab.library.is_some();
         let spot = lab.form.spot.as_ref();
+        let basket_state = lab.basket.as_ref();
         let demo = self.view.demo;
         let title_bar = row()
             .px_3()
@@ -180,7 +190,9 @@ impl Desk {
             .border_color(rgb(EDGE))
             .child(
                 label(
-                    if spot.is_some() {
+                    if basket_state.is_some() {
+                        "Basket replay"
+                    } else if spot.is_some() {
                         "Spot replay"
                     } else {
                         "Strategy Lab"
@@ -200,8 +212,10 @@ impl Desk {
                 12.,
                 if demo { COPPER } else { MUTED },
             ))
-            .when(width > 1000. || !recipes, |s| {
-                s.child(caption(if spot.is_some() {
+            .when(width > 1000. || (!recipes && spot.is_some()), |s| {
+                s.child(caption(if basket_state.is_some() {
+                    "Equities only   /   Matched sessions   /   Next open"
+                } else if spot.is_some() {
                     "Daily UTC   /   Fractional lots   /   Next observed open"
                 } else {
                     "Daily   /   End-of-day signal   /   Next observed open"
@@ -238,15 +252,35 @@ impl Desk {
                     cx,
                 ))
             })
-            .when(spot.is_none() && (!demo || !recipes), |s| {
+            .when(spot.is_none() && !recipes, |s| {
                 s.child(button(
-                    "open-recipes",
-                    if demo { "Example JSON" } else { "Open JSON…" },
-                    Action::Open,
+                    "swap-basket",
+                    if basket_state.is_some() {
+                        "Single stock"
+                    } else {
+                        "Basket"
+                    },
+                    Action::Lab(if basket_state.is_some() {
+                        LabCommand::Open
+                    } else {
+                        LabCommand::Basket(BasketCommand::Open)
+                    }),
                     Tone::Secondary,
                     cx,
                 ))
             })
+            .when(
+                spot.is_none() && basket_state.is_none() && (!demo || !recipes),
+                |s| {
+                    s.child(button(
+                        "open-recipes",
+                        if demo { "Example JSON" } else { "Open JSON…" },
+                        Action::Open,
+                        Tone::Secondary,
+                        cx,
+                    ))
+                },
+            )
             .child(button(
                 "run-model",
                 if self.loading {
@@ -278,7 +312,7 @@ impl Desk {
                         .truncate(),
                 )
                 .child(rule())
-                .child(label(title(r.strategy), 13., INK).truncate())
+                .child(label(&r.model, 13., INK).truncate())
                 .child(number(
                     format!("{} → {}", r.first_date, r.last_date),
                     11.,
@@ -300,12 +334,28 @@ impl Desk {
                     })
                 })
                 .child(spacer())
-                .child(caption("Excess"))
+                .child(caption(if basket_state.is_some() {
+                    "vs hold"
+                } else {
+                    "Excess"
+                }))
                 .child(number(
                     format!("{:+.2} pp", r.excess_return_pp),
                     13.,
                     movement(Some(r.excess_return_pp)),
-                ));
+                ))
+                .when_some(r.named().filter(|_| available > 840.), |s, n| {
+                    s.child(
+                        caption(format!("vs {}", key(&n.instrument)))
+                            .max_w(px(110.))
+                            .truncate(),
+                    )
+                    .child(number(
+                        format!("{:+.2} pp", n.excess_pp),
+                        13.,
+                        LILAC,
+                    ))
+                });
             col()
                 .flex_1()
                 .min_h_0()
@@ -314,6 +364,8 @@ impl Desk {
                 .child(comparison(out, available))
                 .child(self.equity_plot(lab, out, available, height, cx))
                 .child(self.lab_tape(lab, out, available, height, cx))
+        } else if let Some(state) = basket_state {
+            basket::review(state, self.error.as_deref(), self.loading)
         } else if let Some(library) = &lab.library
             && !self.loading
         {
@@ -370,7 +422,11 @@ impl Desk {
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .child(self.lab_controls(lab, left, cx))
+                .child(if let Some(state) = basket_state {
+                    basket::controls(lab, state, left, cx)
+                } else {
+                    self.lab_controls(lab, left, cx)
+                })
                 .child(main),
         )
     }
@@ -553,8 +609,19 @@ impl Desk {
     ) -> Div {
         let r = &out.report.result;
         let unit = &out.report.unit;
-        let base = unit.base().to_ascii_uppercase();
+        if let Some(state) = &lab.basket
+            && state.tape != BasketTape::Ledger
+        {
+            return basket::bottom(lab, state, out, width, height, cx);
+        }
         let daily = lab.daily;
+        let base = if lab.basket.is_some() && !daily {
+            "SHARES".into()
+        } else {
+            unit.base().to_ascii_uppercase()
+        };
+        let ticker_width = if width < 800. { 90. } else { 138. };
+        let named = out.report.named().filter(|_| width >= 820.);
         let n = if daily {
             r.equity.len()
         } else {
@@ -568,20 +635,26 @@ impl Desk {
             .gap_2()
             .bg(rgb(STRIP))
             .flex_none()
-            .child(control(
-                "lab-fills",
-                "Fills",
-                LabCommand::Tape(false),
-                !daily,
-                cx,
-            ))
-            .child(control(
-                "lab-marks",
-                "Daily marks",
-                LabCommand::Tape(true),
-                daily,
-                cx,
-            ))
+            .child(if let Some(state) = &lab.basket {
+                basket::tabs(state, daily, cx)
+            } else {
+                row()
+                    .gap_2()
+                    .child(control(
+                        "lab-fills",
+                        "Fills",
+                        LabCommand::Tape(false),
+                        !daily,
+                        cx,
+                    ))
+                    .child(control(
+                        "lab-marks",
+                        "Daily marks",
+                        LabCommand::Tape(true),
+                        daily,
+                        cx,
+                    ))
+            })
             .child(spacer())
             .when(start > 0, |s| {
                 s.child(control("lab-back", "←", LabCommand::Page(true), false, cx))
@@ -615,10 +688,15 @@ impl Desk {
             if !daily {
                 heads = heads
                     .child(caption("FILL DATE").w(px(94.)))
+                    .when(lab.basket.is_some(), |s| {
+                        s.child(caption("STOCK").w(px(ticker_width)))
+                    })
                     .child(caption("SIDE").w(px(48.)));
             }
             heads = heads.children(
-                if daily {
+                if daily && named.is_some() {
+                    vec![base.as_str(), "CASH", "EQUITY", "HOLD", "NAMED", "DRAWDOWN"]
+                } else if daily {
                     vec![base.as_str(), "CASH", "EQUITY", "HOLD", "DRAWDOWN"]
                 } else {
                     vec![base.as_str(), "OPEN", "FILL", "FEE"]
@@ -629,7 +707,7 @@ impl Desk {
             body = body.child(heads);
             for i in start..end {
                 let at = if daily { i } else { out.fills[i] };
-                let active = at == lab.cursor;
+                let active = at == lab.cursor && (daily || lab.fill_index.is_none_or(|ix| ix == i));
                 let mut line = row()
                     .id(("lab-row", i))
                     .h(px(if height < 740. { 22. } else { 25. }))
@@ -641,7 +719,14 @@ impl Desk {
                     .when(active, |s| s.bg(rgb(FOCUS)))
                     .hover(|s| s.bg(rgb(HOVER)))
                     .on_click(cx.listener(move |d, _, _, cx| {
-                        d.lab_command(LabCommand::Observation(at), cx)
+                        d.lab_command(
+                            if daily {
+                                LabCommand::Observation(at)
+                            } else {
+                                LabCommand::Fill(i)
+                            },
+                            cx,
+                        )
                     }));
                 if daily {
                     let point = &r.equity[i];
@@ -654,12 +739,18 @@ impl Desk {
                             unit.cash(out.report.buy_and_hold.equity[i].equity),
                             BLUE,
                         ))
+                        .when_some(named, |s, n| {
+                            s.child(cell(unit.cash(n.result.equity[i].equity), LILAC))
+                        })
                         .child(cell(decline(out.drawdown[i]), DOWN));
                 } else {
                     let t = &r.trades[i];
                     line = line
                         .child(number(&t.signal_date, 11., MUTED).w(px(94.)))
                         .child(number(&t.date, 11., INK).w(px(94.)))
+                        .when_some(t.instrument.as_ref(), |s, key| {
+                            s.child(number(key, 11., INK).w(px(ticker_width)).truncate())
+                        })
                         .child(
                             label(
                                 if t.side == Side::Buy { "BUY" } else { "SELL" },
@@ -676,8 +767,33 @@ impl Desk {
                 body = body.child(line);
             }
         }
-        let pending = r
-            .pending_side
+        let Some(stats) = &r.round_trips else {
+            let Some(details) = &out.report.basket else {
+                return body;
+            };
+            return body.child(
+                row()
+                    .h(px(33.))
+                    .gap_3()
+                    .px_3()
+                    .border_t_1()
+                    .border_color(rgb(EDGE))
+                    .child(caption(format!(
+                        "{} stocks   /   {} signals   /   {} skipped",
+                        details.universe.len(),
+                        details.decisions.len(),
+                        r.skipped_entries
+                    )))
+                    .child(caption(format!("First open {}", details.first_execution)))
+                    .child(spacer())
+                    .when(width > 760., |s| {
+                        s.child(caption(format!("Turnover {} INR", unit.cash(r.turnover))))
+                    })
+                    .child(caption(format!("Open: {} positions", r.ending_quantity))),
+            );
+        };
+        let pending = stats
+            .pending
             .map_or("None", |s| if s == Side::Buy { "Buy" } else { "Sell" });
         body.child(
             row()
@@ -688,7 +804,7 @@ impl Desk {
                 .border_color(rgb(EDGE))
                 .child(caption(format!(
                     "{} closed   /   {} profitable",
-                    r.closed_trades, r.winning_trades
+                    stats.closed, stats.winning
                 )))
                 .child(caption(format!("{} skipped", r.skipped_entries)))
                 .child(spacer())

@@ -146,6 +146,10 @@ impl Lab {
     }
 
     pub fn checked_experiment(&self) -> Result<model::Experiment> {
+        ensure!(
+            self.basket.is_none(),
+            "Single-stock replay cannot run a basket."
+        );
         let request = self.form.experiment()?;
         if let Some(library) = &self.library {
             let recipe = &library.bundle.strategies[self.selected];
@@ -180,7 +184,7 @@ impl Lab {
 
 impl Desk {
     pub fn read_recipes(&mut self, source: Source, cx: &mut Context<Self>) {
-        if self.reject_stock_bundle_in_spot(cx) {
+        if self.reject_non_stock_bundle(cx) {
             return;
         }
         if self.loading || self.picking {
@@ -215,10 +219,11 @@ impl Desk {
         cx.notify();
     }
 
-    fn reject_stock_bundle_in_spot(&mut self, cx: &mut Context<Self>) -> bool {
-        if matches!(&self.pane,Some(Pane::Lab(lab)) if lab.form.spot.is_some()) {
+    fn reject_non_stock_bundle(&mut self, cx: &mut Context<Self>) -> bool {
+        if matches!(&self.pane,Some(Pane::Lab(lab)) if lab.form.spot.is_some() || lab.basket.is_some())
+        {
             self.error = Some(
-                "Stock JSON recipes use INR and whole shares. Return to the stock lab to open one."
+                "JSON recipe bundles are for a single stock. Open the single-stock lab first."
                     .into(),
             );
             cx.notify();
@@ -229,7 +234,7 @@ impl Desk {
     }
 
     pub fn open_recipes(&mut self, cx: &mut Context<Self>) {
-        if self.reject_stock_bundle_in_spot(cx) {
+        if self.reject_non_stock_bundle(cx) {
             return;
         }
         if self.view.demo {

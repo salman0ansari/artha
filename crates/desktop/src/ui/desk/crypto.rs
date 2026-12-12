@@ -1,6 +1,6 @@
 mod plot;
-use self::plot::atoms;
 use super::*;
+use crate::desk::crypto::atoms;
 use crate::{
     desk::crypto::{Collection, Command as SpotCommand, PAGE as MARKET_PAGE, SPANS},
     research::Field,
@@ -117,7 +117,20 @@ impl Desk {
                 cx,
             ))
             .child(spacer())
-            .child(caption("Inclusive candle starts"));
+            .child(caption("Inclusive candle starts"))
+            .when_some(self.explorer.series(), |s, series| {
+                if series.interval == "1d" {
+                    s.child(button(
+                        "spot-replay",
+                        "Replay   R",
+                        Action::Crypto(SpotCommand::Replay),
+                        Tone::Secondary,
+                        cx,
+                    ))
+                } else {
+                    s.child(caption("Replay needs 1d"))
+                }
+            });
         let shell = col().flex_1().min_h_0().min_w_0().child(title).child(dates);
         let Some(spot) = self.explorer.spot() else {
             let body = if let Some(err) = &self.error {

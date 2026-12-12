@@ -28,7 +28,7 @@ fn curves(out: Arc<Outcome>, selected: usize, hit: chart::Hit) -> impl IntoEleme
             let gain = &out.report.result;
             let hold = &out.report.buy_and_hold;
             let x = |i: usize| 1. + (width - 2.) * i as f32 / (n - 1).max(1) as f32;
-            let equity = |value: i64| {
+            let equity = |value: u128| {
                 if out.low == out.high {
                     (y0 + y1) * 0.5
                 } else {
@@ -61,13 +61,24 @@ fn curves(out: Arc<Outcome>, selected: usize, hit: chart::Hit) -> impl IntoEleme
             let mut benchmark = PathBuilder::stroke(px(1.45));
             let mut drawdown = PathBuilder::stroke(px(1.4));
             let mut loss = PathBuilder::fill();
-            loss.move_to(pt(1., y2));
+            let mut prior_x = 1.;
+            let mut gap_index = 0;
             for &i in &out.path {
                 let x = x(i);
-                let strategy = pt(x, equity(gain.equity[i].equity_paise));
-                let passive = pt(x, equity(hold.equity[i].equity_paise));
+                let strategy = pt(x, equity(gain.equity[i].equity));
+                let passive = pt(x, equity(hold.equity[i].equity));
                 let down = pt(x, dd(out.drawdown[i]));
-                if i == 0 {
+                let after = out.gaps.partition_point(|&at| at <= i);
+                if i == 0 || after != gap_index {
+                    // A drawing bucket can span a missing run. Break every
+                    // affected line rather than imply a continuous price.
+                    if i > 0 {
+                        loss.line_to(pt(prior_x, y2));
+                        loss.close();
+                        rect(window, (prior_x + x) / 2., y0, 1., y3 - y0, 0x8c6538);
+                    }
+                    gap_index = after;
+                    loss.move_to(pt(x, y2));
                     curve.move_to(strategy);
                     benchmark.move_to(passive);
                     drawdown.move_to(down);
@@ -77,6 +88,7 @@ fn curves(out: Arc<Outcome>, selected: usize, hit: chart::Hit) -> impl IntoEleme
                     drawdown.line_to(down);
                 }
                 loss.line_to(down);
+                prior_x = x;
             }
             loss.line_to(pt(width - 1., y2));
             loss.close();
@@ -94,7 +106,7 @@ fn curves(out: Arc<Outcome>, selected: usize, hit: chart::Hit) -> impl IntoEleme
                     rect(
                         window,
                         x(index) - 2.5,
-                        equity(gain.equity[index].equity_paise) - 2.5,
+                        equity(gain.equity[index].equity) - 2.5,
                         5.,
                         5.,
                         color,
@@ -104,8 +116,8 @@ fn curves(out: Arc<Outcome>, selected: usize, hit: chart::Hit) -> impl IntoEleme
             let probe = x(selected);
             rect(window, probe, y0, 1., y3 - y0, 0x807463);
             for (value, ink) in [
-                (equity(hold.equity[selected].equity_paise), BLUE),
-                (equity(gain.equity[selected].equity_paise), COPPER),
+                (equity(hold.equity[selected].equity), BLUE),
+                (equity(gain.equity[selected].equity), COPPER),
                 (dd(out.drawdown[selected]), DOWN),
             ] {
                 rect(window, probe - 3., value - 3., 6., 6., ink);
@@ -129,25 +141,12 @@ impl Desk {
         let at = lab.hover.unwrap_or(lab.cursor).min(n - 1);
         let mark = &report.result.equity[at];
         let passive = &report.buy_and_hold.equity[at];
-        let strip = strip("Equity  /  INR")
+        let unit = &report.unit;
+        let strip = strip(&format!("Equity  /  {}", unit.quote()))
             .child(number(&mark.date, 11., INK))
             .child(spacer())
-            .child(
-                number(
-                    format!("Model {}", format_inr(mark.equity_paise)),
-                    12.,
-                    COPPER,
-                )
-                .truncate(),
-            )
-            .child(
-                number(
-                    format!("Hold {}", format_inr(passive.equity_paise)),
-                    12.,
-                    BLUE,
-                )
-                .truncate(),
-            )
+            .child(number(format!("Model {}", unit.cash(mark.equity)), 12., COPPER).truncate())
+            .child(number(format!("Hold {}", unit.cash(passive.equity)), 12., BLUE).truncate())
             .child(rule())
             .child(number(
                 format!("DD {}", decline(out.drawdown[at])),
@@ -156,29 +155,24 @@ impl Desk {
             ))
             .when(width >= 885., |s| {
                 s.child(rule())
-                    .child(caption(format!("{} shares", mark.shares)))
-                    .child(caption(format!("Cash {}", format_inr(mark.cash_paise))))
+                    .child(caption(format!(
+                        "{} {}",
+                        unit.quantity(mark.quantity),
+                        unit.base()
+                    )))
+                    .child(caption(format!("Cash {}", unit.cash(mark.cash))))
             });
         let axis = col()
             .w(px(102.))
             .pl_2()
             .flex_none()
-            .child(col().h(relative(0.70)).justify_between().children(
-                (0..5).step_by(if height < 680. { 2 } else { 1 }).map(|i| {
-                    let span = out.high - out.low;
-                    let value = out.high - (span / 4 * i + span % 4 * i / 4);
-                    number(
-                        if span == 0 && i != 2 {
-                            String::new()
-                        } else {
-                            format_inr(value)
-                        },
-                        11.,
-                        MUTED,
-                    )
-                    .truncate()
-                }),
-            ))
+            .child(
+                col().h(relative(0.70)).justify_between().children(
+                    (0..5)
+                        .step_by(if height < 680. { 2 } else { 1 })
+                        .map(|i| number(unit.tick(out.low, out.high, i), 11., MUTED).truncate()),
+                ),
+            )
             .child(
                 col()
                     .flex_1()

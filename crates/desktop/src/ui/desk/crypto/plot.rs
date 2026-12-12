@@ -13,16 +13,6 @@ pub(super) struct Frame {
     peak: u128,
 }
 
-pub(super) fn atoms(value: u128) -> String {
-    let whole = value / Decimal::SCALE;
-    let fraction = value % Decimal::SCALE;
-    if fraction == 0 {
-        whole.to_string()
-    } else {
-        format!("{whole}.{}", format!("{fraction:08}").trim_end_matches('0'))
-    }
-}
-
 impl Frame {
     fn new(rows: &[Candle]) -> Self {
         let mut count = 0;

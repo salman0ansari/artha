@@ -175,7 +175,11 @@ impl Desk {
                     [8., 18., 13., 21.].map(|h| div().w(px(4.)).h(px(h)).bg(rgb(COPPER))),
                 ))
                 .child(label("ARTHA", 17., INK).font_weight(FontWeight::BOLD));
-        let group = self.explorer.panel;
+        let group = if self.pane.is_some() {
+            None
+        } else {
+            self.explorer.panel
+        };
         let ledger = matches!(self.pane, Some(Pane::Ledger(_)));
         let chart = group.is_none() && self.pane.is_none();
         let navigation = row()
@@ -1069,6 +1073,14 @@ impl Desk {
                 Pane::Quotes(_) => (
                     "Read only   /   INR   /   No streaming",
                     "Ctrl / Cmd + A   Select all      Ctrl / Cmd + V   Paste      Enter   Fetch once      Esc   Chart",
+                ),
+                Pane::Lab(lab) if lab.form.spot.is_some() => (
+                    "Spot only  /  UTC  /  No FX or orders",
+                    if lab.editing.is_some() {
+                        "Tab   Next input     Enter   Run     Esc   Leave input"
+                    } else {
+                        "↑↓   Strategy     ←→   Candle     T   Tape     Enter   Run     Esc   Crypto"
+                    },
                 ),
                 Pane::Lab(lab) => (
                     "Simulation only  /  INR  /  No orders",

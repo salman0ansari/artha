@@ -163,7 +163,7 @@ fn trials(lab: &Lab, library: &Library, compact: bool, cx: &Context<Desk>) -> Di
                 .child(cell(decline(result.drawdown), DOWN))
                 .when(!compact, |s| {
                     s.child(cell(format!("{:.1}%", result.exposure), MUTED))
-                        .child(cell(format_inr(result.fees), MUTED))
+                        .child(cell(&result.fees, MUTED))
                 })
                 .child(cell(result.fills.to_string(), INK)),
         );

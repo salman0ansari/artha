@@ -92,6 +92,10 @@ impl Snapshot {
 
 type Response = Result<Snapshot>;
 pub enum Job {
+    SpotReplay(
+        Box<crate::lab::SpotRequest>,
+        oneshot::Sender<Result<Arc<crate::lab::Outcome>>>,
+    ),
     Recipes(
         bool,
         crate::lab::Source,
@@ -128,6 +132,9 @@ pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
             let mut demo_views = None;
             for job in rx {
                 match job {
+                    Job::SpotReplay(request, reply) => {
+                        let _ = reply.send(request.evaluate().map(Arc::new));
+                    }
                     Job::Recipes(demo, source, reply) => {
                         let _ = reply.send(source.read(demo));
                     }

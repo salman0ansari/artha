@@ -54,7 +54,16 @@ Press Ctrl/Cmd+0 or choose **Crypto**. In local mode use **Crypto CSV**, Ctrl/Cm
 - Ctrl/Cmd+F filters by venue, pair or interval. Use ↑/↓ and Enter to select. Each venue, BASE/QUOTE and interval combination is a distinct series. Price is quote units per one base unit. Volume is base units, not an INR value or number of trades.
 - Inspect a candle with the mouse, click to pin, use ←/→ or Home/End, and pan with Page Up/Down. Keys 1–4 change the visible observation count. C switches between candles and the closing line.
 - G jumps to the next gap. Each missing run consumes one amber break on the observation axis, not a fabricated row. The detail and table report the number of intervals missing before that candle within the requested window.
-- The viewer does not contact an exchange, convert currency, write to the stock workspace, place orders or simulate crypto fills. The bundled BTC and ETH data are synthetic. **Unlink** clears the local file association.
+- The viewer does not contact an exchange, convert currency, write to the stock workspace or place orders. The bundled BTC and ETH data are synthetic. **Unlink** clears the local file association.
+
+### Daily spot replay
+
+On a **1d** series, choose **Replay** or press **R**. The Lab uses the exact venue, pair, source and loaded UTC observations, not an NSE/BSE ticker or an FX rate. Esc or **Back to Crypto** restores the previous viewer without reloading the file. Intraday candles cannot be replayed or silently resampled.
+
+- Use only completed daily candles you have permission to simulate. The UTC dates can narrow the previously loaded period; **Loaded dates** restores that window. Missing intervals are counted and marked as breaks, never interpolated. Signals can fill only at the next observed open.
+- Local mode waits for **Run**. Supply starting cash in the **quote** asset, a positive lot size in the **base** asset, and quote settlement precision (0–8 decimals, exactly 2 for INR). The cash amount must fit that precision. Review allocation and fees/slippage in basis points. These are user assumptions, not venue rules. No precision is inferred for non-INR quotes.
+- The demo uses synthetic BTC/INR and BTC/USDT markets with hypothetical settings. It never substitutes user data. The fractional engine settles each fill with its configured lot and quote precision. The benchmark uses the same terms. Quantities are base units; costs, cash and equity use the named quote asset. Price and quantity keep up to eight decimal places.
+- The built-in strategy list, editable indicator settings, followable equity/drawdown charts, fill history and daily marks work here too. Stock JSON bundles explicitly use INR and whole shares and cannot be opened in spot replay. No order, broker operation, exchange account or private ledger is involved.
 
 ## Market movers and event calendar
 

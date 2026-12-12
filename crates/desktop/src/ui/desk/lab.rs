@@ -3,7 +3,8 @@ mod plot;
 
 use super::*;
 use crate::lab::{Command as LabCommand, Lab, MODELS_PER_PAGE, Outcome, title};
-use artha_analytics::{Side, strategies::SimulationResult};
+use crate::lab::{Ledger, Unit};
+use artha_analytics::Side;
 
 fn control(
     id: &'static str,
@@ -40,7 +41,7 @@ fn field(lab: &Lab, index: usize, cx: &Context<Desk>) -> Div {
     } else {
         cell.value.as_str()
     };
-    if lab.library.is_some() && index > 2 {
+    if (lab.library.is_some() && index > 2) || (lab.form.spot.is_some() && index == 0) {
         return col()
             .flex_1()
             .min_w_0()
@@ -89,7 +90,7 @@ fn pairs(lab: &Lab, start: usize, end: usize, cx: &Context<Desk>) -> Div {
     body
 }
 
-fn summary(label_text: &str, tint: u32, result: &SimulationResult, width: f32) -> Div {
+fn summary(label_text: &str, tint: u32, result: &Ledger, unit: &Unit, width: f32) -> Div {
     row()
         .px_3()
         .gap_2()
@@ -102,7 +103,7 @@ fn summary(label_text: &str, tint: u32, result: &SimulationResult, width: f32) -
                 .w(px(if width >= 860. { 123. } else { 96. }))
                 .truncate(),
         )
-        .child(cell(format_inr(result.ending_equity_paise), INK))
+        .child(cell(unit.cash(result.ending_equity), INK))
         .child(cell(
             percent(Some(result.return_pct)),
             movement(Some(result.return_pct)),
@@ -111,9 +112,9 @@ fn summary(label_text: &str, tint: u32, result: &SimulationResult, width: f32) -
         .when(width >= 760., |s| {
             s.child(cell(format!("{:.1}%", result.exposure_pct), MUTED))
         })
-        .child(cell(format_inr(result.fees_paise), MUTED))
+        .child(cell(unit.cash(result.fees), MUTED))
         .when(width >= 848., |s| {
-            s.child(cell(format_inr(result.slippage_paise), MUTED))
+            s.child(cell(unit.cash(result.slippage), MUTED))
         })
         .child(
             number(result.trades.len().to_string(), 12., INK)
@@ -135,7 +136,7 @@ fn comparison(out: &Outcome, width: f32) -> Div {
         .gap_2()
         .bg(rgb(PANEL))
         .child(caption("HISTORICAL").w(px(if width >= 860. { 123. } else { 96. })))
-        .child(col_head("FINAL INR"))
+        .child(col_head(&format!("FINAL {}", r.unit.quote())))
         .child(col_head("RETURN"))
         .child(col_head("MAX DD"))
         .when(width >= 760., |s| s.child(col_head("EXPOSURE")))
@@ -145,8 +146,14 @@ fn comparison(out: &Outcome, width: f32) -> Div {
     col()
         .flex_none()
         .child(headers)
-        .child(summary(&title(r.strategy), COPPER, &r.result, width))
-        .child(summary("Buy & hold", BLUE, &r.buy_and_hold, width))
+        .child(summary(
+            &title(r.strategy),
+            COPPER,
+            &r.result,
+            &r.unit,
+            width,
+        ))
+        .child(summary("Buy & hold", BLUE, &r.buy_and_hold, &r.unit, width))
 }
 
 impl Desk {
@@ -162,6 +169,7 @@ impl Desk {
         }
         let left = (width * 0.235).clamp(290., 350.);
         let recipes = lab.library.is_some();
+        let spot = lab.form.spot.as_ref();
         let demo = self.view.demo;
         let title_bar = row()
             .px_3()
@@ -170,7 +178,18 @@ impl Desk {
             .flex_none()
             .border_b_1()
             .border_color(rgb(EDGE))
-            .child(label("Strategy Lab", 15., INK).font_weight(FontWeight::BOLD))
+            .child(
+                label(
+                    if spot.is_some() {
+                        "Spot replay"
+                    } else {
+                        "Strategy Lab"
+                    },
+                    15.,
+                    INK,
+                )
+                .font_weight(FontWeight::BOLD),
+            )
             .child(rule())
             .child(label(
                 if demo {
@@ -182,9 +201,11 @@ impl Desk {
                 if demo { COPPER } else { MUTED },
             ))
             .when(width > 1000. || !recipes, |s| {
-                s.child(caption(
-                    "Daily   /   End-of-day signal   /   Next observed open",
-                ))
+                s.child(caption(if spot.is_some() {
+                    "Daily UTC   /   Fractional lots   /   Next observed open"
+                } else {
+                    "Daily   /   End-of-day signal   /   Next observed open"
+                }))
             })
             .child(spacer())
             .when(width >= 1220., |s| {
@@ -208,7 +229,16 @@ impl Desk {
                     cx,
                 ))
             })
-            .when(!demo || !recipes, |s| {
+            .when(spot.is_some(), |s| {
+                s.child(button(
+                    "back-to-spot",
+                    "Back to Crypto",
+                    Action::Lab(LabCommand::BackToSpot),
+                    Tone::Secondary,
+                    cx,
+                ))
+            })
+            .when(spot.is_none() && (!demo || !recipes), |s| {
                 s.child(button(
                     "open-recipes",
                     if demo { "Example JSON" } else { "Open JSON…" },
@@ -255,6 +285,20 @@ impl Desk {
                     MUTED,
                 ))
                 .child(caption(format!("{} bars", r.bars)))
+                .when_some(spot, |s, series| {
+                    let missing = match r.unit {
+                        Unit::Spot { missing, .. } => missing,
+                        _ => 0,
+                    };
+                    s.child(label(
+                        format!("{missing} missing"),
+                        11.,
+                        if missing > 0 { COPPER } else { QUIET },
+                    ))
+                    .when(available > 885., |s| {
+                        s.child(caption(&series.source).max_w(px(170.)))
+                    })
+                })
                 .child(spacer())
                 .child(caption("Excess"))
                 .child(number(
@@ -283,6 +327,12 @@ impl Desk {
                 )
             } else if let Some(error) = &self.error {
                 ("Cannot run this experiment", error.as_str(), DOWN)
+            } else if spot.is_some() {
+                (
+                    "Review settlement settings, then run",
+                    "Enter cash in the pair’s quote currency, a positive base lot and the number of decimals used for quote settlement (0–8; INR requires 2). Enter only completed daily UTC observations you have rights to simulate. Dates can narrow the currently loaded window. No missing days are invented.",
+                    MUTED,
+                )
             } else {
                 (
                     "Review the inputs, then run",
@@ -297,6 +347,21 @@ impl Desk {
                 .p_4()
                 .gap_3()
                 .child(label(title, 15., INK).font_weight(FontWeight::SEMIBOLD))
+                .when_some(spot, |s, series| {
+                    s.child(
+                        number(
+                            format!(
+                                "{}   /   {} observations   /   {}",
+                                series.key(),
+                                series.bars.len(),
+                                series.source
+                            ),
+                            12.,
+                            COPPER,
+                        )
+                        .truncate(),
+                    )
+                })
                 .child(paragraph(detail, ink).max_w(px(560.)))
                 .child(paragraph(comparison, QUIET).max_w(px(560.)))
         };
@@ -386,25 +451,28 @@ impl Desk {
             });
             selector = selector.child(row().flex_none().children(buttons));
         }
+        let spot = lab.form.spot.as_ref();
         let position = row()
             .px_3()
             .gap_1()
             .flex_none()
             .child(field(lab, 0, cx))
-            .child(control(
-                "lab-prior-symbol",
-                "←",
-                LabCommand::Symbol(true),
-                false,
-                cx,
-            ))
-            .child(control(
-                "lab-next-symbol",
-                "→",
-                LabCommand::Symbol(false),
-                false,
-                cx,
-            ));
+            .when(spot.is_none(), |s| {
+                s.child(control(
+                    "lab-prior-symbol",
+                    "←",
+                    LabCommand::Symbol(true),
+                    false,
+                    cx,
+                ))
+                .child(control(
+                    "lab-next-symbol",
+                    "→",
+                    LabCommand::Symbol(false),
+                    false,
+                    cx,
+                ))
+            });
         let minimum = lab
             .form
             .strategy()
@@ -425,29 +493,46 @@ impl Desk {
             .size_full()
             .overflow_y_scroll()
             .child(selector)
-            .child(strip("Daily history").child(spacer()).child(control(
-                "reset-dates",
-                "All dates",
-                LabCommand::ResetDates,
-                false,
-                cx,
-            )))
+            .child(
+                strip(if spot.is_some() {
+                    "Daily spot · UTC"
+                } else {
+                    "Daily history"
+                })
+                .child(spacer())
+                .child(control(
+                    "reset-dates",
+                    if spot.is_some() {
+                        "Loaded dates"
+                    } else {
+                        "All dates"
+                    },
+                    LabCommand::ResetDates,
+                    false,
+                    cx,
+                )),
+            )
             .child(position.pt_2())
             .child(pairs(lab, 1, 3, cx))
             .child(params);
-        if lab.form.fields.len() > 7 {
-            inputs = inputs.child(pairs(lab, 7, lab.form.fields.len(), cx));
+        let params_start = lab.form.settings();
+        if lab.form.fields.len() > params_start {
+            inputs = inputs.child(pairs(lab, params_start, lab.form.fields.len(), cx));
         } else {
             inputs = inputs.child(caption("No indicator parameters.").p_3());
         }
-        let assumptions = "Whole shares. Fees and adverse slippage apply on each fill. Open holdings are marked at the final close.";
+        let assumptions = if spot.is_some() {
+            "Assumed base lot and quote precision. No FX. Final positions are marked at the last close."
+        } else {
+            "Whole shares. Costs apply per fill. Open positions use the final close."
+        };
         inputs = inputs
             .child(
                 strip("Capital & costs")
                     .child(spacer())
                     .child(caption("100 bp = 1%")),
             )
-            .child(pairs(lab, 3, 7, cx))
+            .child(pairs(lab, 3, params_start, cx))
             .child(paragraph(assumptions, QUIET).px_3().pb_3().flex_none());
         col()
             .w(px(width))
@@ -467,6 +552,8 @@ impl Desk {
         cx: &Context<Self>,
     ) -> Div {
         let r = &out.report.result;
+        let unit = &out.report.unit;
+        let base = unit.base().to_ascii_uppercase();
         let daily = lab.daily;
         let n = if daily {
             r.equity.len()
@@ -532,9 +619,9 @@ impl Desk {
             }
             heads = heads.children(
                 if daily {
-                    vec!["SHARES", "CASH", "EQUITY", "HOLD", "DRAWDOWN"]
+                    vec![base.as_str(), "CASH", "EQUITY", "HOLD", "DRAWDOWN"]
                 } else {
-                    vec!["SHARES", "OPEN", "FILL", "FEE"]
+                    vec![base.as_str(), "OPEN", "FILL", "FEE"]
                 }
                 .into_iter()
                 .map(col_head),
@@ -560,11 +647,11 @@ impl Desk {
                     let point = &r.equity[i];
                     line = line
                         .child(number(&point.date, 11., MUTED).w(px(94.)))
-                        .child(cell(volume(point.shares), INK))
-                        .child(cell(format_inr(point.cash_paise), MUTED))
-                        .child(cell(format_inr(point.equity_paise), COPPER))
+                        .child(cell(unit.quantity(point.quantity), INK))
+                        .child(cell(unit.cash(point.cash), MUTED))
+                        .child(cell(unit.cash(point.equity), COPPER))
                         .child(cell(
-                            format_inr(out.report.buy_and_hold.equity[i].equity_paise),
+                            unit.cash(out.report.buy_and_hold.equity[i].equity),
                             BLUE,
                         ))
                         .child(cell(decline(out.drawdown[i]), DOWN));
@@ -581,10 +668,10 @@ impl Desk {
                             )
                             .w(px(48.)),
                         )
-                        .child(cell(volume(t.shares), INK))
-                        .child(cell(format_inr(t.open_paise), MUTED))
-                        .child(cell(format_inr(t.fill_paise), INK))
-                        .child(cell(format_inr(t.fee_paise), MUTED));
+                        .child(cell(unit.quantity(t.quantity), INK))
+                        .child(cell(unit.price(t.open), MUTED))
+                        .child(cell(unit.price(t.fill), INK))
+                        .child(cell(unit.cash(t.fee), MUTED));
                 }
                 body = body.child(line);
             }
@@ -607,11 +694,16 @@ impl Desk {
                 .child(spacer())
                 .when(width > 760., |s| {
                     s.child(caption(format!(
-                        "Turnover ₹{}",
-                        format_inr(r.turnover_paise)
+                        "Turnover {} {}",
+                        unit.cash(r.turnover),
+                        unit.quote()
                     )))
                 })
-                .child(caption(format!("Open: {} shares", r.ending_shares)))
+                .child(caption(format!(
+                    "Open: {} {}",
+                    unit.quantity(r.ending_quantity),
+                    unit.base()
+                )))
                 .child(caption(format!("Pending: {pending}"))),
         )
     }

@@ -1,10 +1,13 @@
 //! Explicit, bounded declarative strategy recipes. They are data, never code.
 use crate::{Output, workspace};
 use anyhow::{Context, Result, ensure};
-use artha_analytics::strategies::{RecipeBundle, Strategy, simulate};
+use artha_analytics::basket::{
+    BasketConfig, BasketStrategy, simulate_basket, simulate_basket_against,
+};
+use artha_analytics::strategies::{RecipeBundle, SimulationConfig, Strategy, simulate};
 use artha_data::Database;
-use artha_domain::validate_date;
-use clap::{Args, Subcommand};
+use artha_domain::{normalize_instrument, parse_inr, validate_date};
+use clap::{Args, Subcommand, ValueEnum};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -23,6 +26,8 @@ struct ComparisonRow<'a> {
 
 #[derive(Subcommand)]
 pub enum Lab {
+    /// Compare same-session historical instruments in a long-only basket.
+    Basket(BasketArgs),
     /// List built-in strategy recipes and their default parameters.
     List,
     /// Validate a local strategy plugin without a database or network.
@@ -43,6 +48,155 @@ pub enum Lab {
         #[arg(long)]
         plugin: PathBuf,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum BasketMode {
+    EqualWeight,
+    Momentum,
+}
+
+#[derive(Args)]
+pub struct BasketArgs {
+    /// Exact equity keys; use two to 64, all on the same observed calendar.
+    #[arg(required = true, num_args = 2..=64)]
+    instruments: Vec<String>,
+    #[arg(long, value_enum)]
+    mode: BasketMode,
+    #[arg(long, default_value_t = 20)]
+    lookback: usize,
+    #[arg(long, default_value_t = 1)]
+    top: usize,
+    #[arg(long, default_value_t = 20)]
+    rebalance_every: usize,
+    #[arg(long, default_value = "10000.00")]
+    cash: String,
+    #[arg(long, default_value_t = 10)]
+    fee_bps: u32,
+    #[arg(long, default_value_t = 5)]
+    slippage_bps: u32,
+    #[arg(long, default_value_t = 10_000)]
+    allocation_bps: u32,
+    /// An optional same-calendar comparison security.
+    #[arg(long)]
+    benchmark: Option<String>,
+    #[arg(long)]
+    from: Option<String>,
+    #[arg(long)]
+    through: Option<String>,
+}
+
+fn run_basket(args: BasketArgs, path: Option<PathBuf>, out: &Output) -> Result<()> {
+    let db = if out.demo {
+        let db = Database::memory()?;
+        db.load_demo()?;
+        db
+    } else {
+        let path = workspace(path)?;
+        ensure!(path.is_file(), "historical workspace does not exist");
+        Database::open(path)?
+    };
+    if let Some(date) = &args.from {
+        validate_date(date)?;
+    }
+    if let Some(date) = &args.through {
+        validate_date(date)?;
+    }
+    ensure!(
+        args.from
+            .as_ref()
+            .zip(args.through.as_ref())
+            .is_none_or(|(a, b)| a <= b),
+        "reversed basket date window"
+    );
+    let requested = args
+        .instruments
+        .iter()
+        .map(|id| normalize_instrument(id))
+        .collect::<Result<Vec<_>>>()?;
+    let benchmark = args
+        .benchmark
+        .as_deref()
+        .map(normalize_instrument)
+        .transpose()?;
+    let mut keys = requested.clone();
+    let external = benchmark.as_ref().is_some_and(|key| !keys.contains(key));
+    if let Some(key) = benchmark.as_ref().filter(|_| external) {
+        keys.push(key.clone());
+    }
+    ensure!(
+        keys.len() <= 64,
+        "maximum 64 instruments includes any separate benchmark"
+    );
+    let mut histories = db.simulation_basket(&keys)?;
+    for history in &mut histories {
+        history.retain(|bar| {
+            args.from.as_ref().is_none_or(|d| &bar.date >= d)
+                && args.through.as_ref().is_none_or(|d| &bar.date <= d)
+        });
+    }
+    let strategy = match args.mode {
+        BasketMode::EqualWeight => BasketStrategy::EqualWeight,
+        BasketMode::Momentum => BasketStrategy::Momentum {
+            lookback: args.lookback,
+            top: args.top,
+        },
+    };
+    let config = BasketConfig {
+        execution: SimulationConfig {
+            initial_cash_paise: parse_inr(&args.cash)?,
+            fee_bps: args.fee_bps,
+            slippage_bps: args.slippage_bps,
+            allocation_bps: args.allocation_bps,
+        },
+        rebalance_every: args.rebalance_every,
+    };
+    if let Some(key) = benchmark {
+        let pos = histories
+            .iter()
+            .position(|h| h.first().is_some_and(|bar| bar.instrument == key))
+            .context("the named benchmark has no history in this exact window")?;
+        let reference = if external {
+            histories.remove(pos)
+        } else {
+            histories[pos].clone()
+        };
+        let result = simulate_basket_against(&histories, &reference, strategy, &config)?;
+        return out.show(&result, |o| {
+            writeln!(
+                o,
+                "{} to {} / named benchmark {}",
+                result.basket.first_date, result.basket.last_date, result.benchmark_instrument
+            )?;
+            writeln!(
+                o,
+                "{:+.2}% basket return / {:+.2}% named benchmark / {:+.2} pp excess",
+                result.basket.result.return_pct,
+                result.named_buy_and_hold.return_pct,
+                result.excess_vs_named_pp
+            )
+        });
+    }
+    let report = simulate_basket(&histories, strategy, &config)?;
+    out.show(&report, |o| {
+        writeln!(
+            o,
+            "{} instruments / {} to {} / same-date basket simulation",
+            report.universe.len(),
+            report.first_date,
+            report.last_date
+        )?;
+        writeln!(
+            o,
+            "First execution {} / benchmark: static equal-weight universe",
+            report.first_execution_date
+        )?;
+        writeln!(
+            o,
+            "{:+.2}% return / {:.2}% max drawdown / {:+.2} pp vs benchmark",
+            report.result.return_pct, report.result.max_drawdown_pct, report.excess_return_pp
+        )
+    })
 }
 
 #[derive(Args)]
@@ -96,6 +250,7 @@ impl Dataset {
 
 pub fn run(command: Lab, db: Option<PathBuf>, out: &Output) -> Result<()> {
     match command {
+        Lab::Basket(args) => run_basket(args, db, out),
         Lab::List => {
             let presets = Strategy::presets();
             out.show(&presets, |o| {

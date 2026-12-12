@@ -1,0 +1,19 @@
+{
+  "status": "success",
+  "data": {
+    "BSE_EQ:SYNTHETIC_TWO": {
+      "last_price": 99.9,
+      "instrument_token": "BSE_EQ|INZ000000002",
+      "ltq": 7,
+      "volume": 720,
+      "cp": 100.25
+    },
+    "NSE_EQ:SYNTHETIC_ONE": {
+      "last_price": 101.25,
+      "instrument_token": "NSE_EQ|INZ000000001",
+      "ltq": 10,
+      "volume": 250,
+      "cp": 100
+    }
+  }
+}

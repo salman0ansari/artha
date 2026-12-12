@@ -41,6 +41,11 @@ jobs:
       - name: Build
         run: cargo build --locked -p artha-desktop
 
+      - name: Test opt-in read-only quotes on synthetic fixtures
+        run: cargo test --locked -p artha-desktop --features upstox
+      - name: Lint opt-in desktop quotes
+        run: cargo clippy --locked -p artha-desktop --features upstox --all-targets -- -D warnings
+
       - name: Build and verify a Linux candidate archive
         if: github.event_name == 'pull_request' && (github.head_ref == 'milestone-4-native-workspace' || github.head_ref == 'milestone-5-portfolio-reports' || github.head_ref == 'milestone-6-release-check')
         run: |

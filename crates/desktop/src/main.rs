@@ -1,7 +1,9 @@
-//! Artha • local-only market research. No credentials or order pathways.
+//! Artha • local-first research. Optional, explicit Upstox snapshots; no orders.
 mod chart;
 mod evidence;
 mod presets;
+#[cfg(feature = "upstox")]
+mod quotes;
 mod research;
 mod store;
 mod ui;
@@ -27,6 +29,8 @@ struct Desk {
     view: View,
     explorer: Explorer,
     pane: Option<Pane>,
+    #[cfg(feature = "upstox")]
+    quote_gate: quotes::QuoteGate,
     presets: Presets,
     loading: bool,
     queued: bool,
@@ -41,6 +45,10 @@ struct Desk {
 
 #[derive(Clone, Copy)]
 enum Action {
+    #[cfg(feature = "upstox")]
+    Quotes,
+    #[cfg(feature = "upstox")]
+    QuoteKeys,
     Book(Book),
     ReadBook,
     Report,
@@ -88,6 +96,8 @@ impl Desk {
             },
             explorer: Explorer::default(),
             pane: None,
+            #[cfg(feature = "upstox")]
+            quote_gate: Default::default(),
             presets: Presets::default(),
             loading: false,
             queued: false,
@@ -224,6 +234,20 @@ impl Desk {
             return;
         }
         match a {
+            #[cfg(feature = "upstox")]
+            Action::Quotes if !self.loading && !self.view.demo => self.open_quotes(),
+            #[cfg(feature = "upstox")]
+            Action::QuoteKeys => {
+                if let Some(Pane::Quotes(view)) = &mut self.pane {
+                    view.replace = true;
+                }
+            }
+            #[cfg(feature = "upstox")]
+            Action::Clear if matches!(self.pane, Some(Pane::Quotes(_))) => {
+                self.pane = Some(Pane::Quotes(Default::default()));
+            }
+            #[cfg(feature = "upstox")]
+            Action::Switch if self.quote_gate.busy() => return,
             Action::Book(book) if !self.loading => self.open_book(book, cx),
             Action::ReadBook => self.read_book(cx),
             Action::Report
@@ -247,6 +271,8 @@ impl Desk {
                 }
             }
             Action::Refresh if self.pane.is_some() => match &self.pane {
+                #[cfg(feature = "upstox")]
+                Some(Pane::Quotes(_)) => self.fetch_quotes(cx),
                 Some(Pane::Ledger(v)) if v.requested => self.read_book(cx),
                 Some(Pane::Report(v)) => self.report_at(v.index, cx),
                 _ => return,
@@ -405,8 +431,17 @@ impl Desk {
             (true, "6") => Some(Action::Panel(Some(Panel::Options))),
             (true, "7") => Some(Action::Book(Book::Portfolio)),
             (true, "8") => Some(Action::Book(Book::Paper)),
+            #[cfg(feature = "upstox")]
+            (true, "9") => Some(Action::Quotes),
             _ => None,
         };
+        #[cfg(feature = "upstox")]
+        if event.is_held
+            && matches!(self.pane, Some(Pane::Quotes(_)))
+            && matches!(shortcut, Some(Action::Refresh))
+        {
+            return;
+        }
         if let Some(action) = shortcut {
             self.action(action, cx);
             return;
@@ -539,6 +574,10 @@ fn main() -> anyhow::Result<()> {
             Some("-h" | "--help") => {
                 println!(
                     "artha-desktop [--db PATH] [--demo]\n--demo starts an isolated synthetic workspace. Local data uses ARTHA_DB or the OS data directory."
+                );
+                #[cfg(feature = "upstox")]
+                println!(
+                    "Quotes (Ctrl/Cmd+9) in local mode only. Fetch explicitly sends the entered keys to Upstox. No automatic refresh."
                 );
                 return Ok(());
             }

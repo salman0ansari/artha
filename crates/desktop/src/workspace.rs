@@ -12,6 +12,8 @@ use gpui::{Context, KeyDownEvent};
 use std::{path::PathBuf, sync::Arc};
 
 pub enum Pane {
+    #[cfg(feature = "upstox")]
+    Quotes(crate::quotes::QuoteView),
     Ledger(BookView),
     Report(ReportView),
 }
@@ -270,6 +272,8 @@ impl Desk {
             return;
         }
         match &mut self.pane {
+            #[cfg(feature = "upstox")]
+            Some(Pane::Quotes(_)) => self.quote_key(e, cx),
             Some(Pane::Ledger(view)) => match (cmd, k) {
                 (false, "enter") => self.action(Action::ReadBook, cx),
                 (false, "tab") => {

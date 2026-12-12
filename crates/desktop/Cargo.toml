@@ -5,7 +5,13 @@ edition = "2024"
 publish = false
 description = "Artha native Indian market research workspace"
 
+[features]
+default = []
+upstox = ["dep:artha-sources", "dep:chrono"]
+
 [dependencies]
+artha-sources = { path = "../sources", features = ["upstox"], optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
 anyhow = "1"
 artha-domain = { path = "../domain" }
 artha-data = { path = "../data" }

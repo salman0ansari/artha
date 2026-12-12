@@ -162,6 +162,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "artha-analytics",
+ "artha-crypto",
  "artha-data",
  "artha-derivatives",
  "artha-domain",
@@ -186,6 +187,16 @@ dependencies = [
  "anyhow",
  "artha-domain",
  "serde",
+]
+
+[[package]]
+name = "artha-crypto"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

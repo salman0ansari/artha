@@ -1,3 +1,4 @@
+mod crypto;
 #[cfg(feature = "upstox")]
 mod live;
 mod local;
@@ -97,6 +98,11 @@ enum Command {
         #[command(subcommand)]
         command: market::Market,
     },
+    /// Read historical crypto candles by venue, quote currency and UTC interval.
+    Crypto {
+        #[command(subcommand)]
+        command: crypto::Crypto,
+    },
     /// Inspect and import authorized market data sources.
     Source {
         #[command(subcommand)]
@@ -109,7 +115,11 @@ enum Command {
         as_of: String,
     },
     /// Show locally supplied future events known on a cutoff date.
-    Calendar(research::Calendar),
+    Calendar {
+        file: PathBuf,
+        as_of: String,
+        through: String,
+    },
     /// Track manually recorded portfolio fills or a separate paper account.
     Ledger {
         #[arg(long, value_enum, default_value = "portfolio")]
@@ -251,6 +261,7 @@ fn run(cli: Cli) -> Result<()> {
             return local::summarize(file, &model, port, &output);
         }
         Command::Market { command } => return market::market(command, cli.db, &output),
+        Command::Crypto { command } => return crypto::run(command, &output),
         Command::Source { command } => return research::source(command, cli.db, &output),
         #[cfg(feature = "upstox")]
         Command::Live { keys } => return live::quote(&keys, cli.db.as_deref(), &output),
@@ -259,7 +270,11 @@ fn run(cli: Cli) -> Result<()> {
             instrument,
             as_of,
         } => return research::fundamentals(&file, &instrument, &as_of, &output),
-        Command::Calendar(args) => return research::calendar(args, cli.db, &output),
+        Command::Calendar {
+            file,
+            as_of,
+            through,
+        } => return research::calendar(&file, &as_of, &through, &output),
         Command::Ledger { book, command } => {
             return research::ledger(command, book, cli.db, &output);
         }
@@ -291,9 +306,10 @@ fn run(cli: Cli) -> Result<()> {
         Command::Path
         | Command::View { .. }
         | Command::Market { .. }
+        | Command::Crypto { .. }
         | Command::Source { .. }
         | Command::Fundamentals { .. }
-        | Command::Calendar(..)
+        | Command::Calendar { .. }
         | Command::Ledger { .. } => unreachable!("handled before opening the workspace"),
         Command::Import { file } => {
             let report = db.import_csv(

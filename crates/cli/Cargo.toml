@@ -11,6 +11,7 @@ upstox = ["artha-sources/upstox"]
 
 [dependencies]
 anyhow = "1"
+artha-crypto = { path = "../crypto" }
 artha-domain = { path = "../domain" }
 artha-data = { path = "../data" }
 artha-sources = { path = "../sources" }

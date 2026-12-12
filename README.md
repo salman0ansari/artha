@@ -53,7 +53,7 @@ cargo run --locked -- --db prices.sqlite3 watch add focus NSE:ALPHA
 cargo run --locked -- --db prices.sqlite3 --json quote NSE:ALPHA
 ```
 
-Dates are ISO calendar dates. Import prices are decimal INR; stored and machine-readable price fields ending in `_paise` are integers. Exact duplicate bars are safe to re-import. Contradictory rows abort the batch. A displayed price is dated history, never a statement about what you can trade at now.
+See [local workspace and CSV rules](docs/local-workspace.md) for details. Dates are ISO calendar dates. Import prices are decimal INR; stored prices are integer paise. Calculated indicators in paise can be fractional. Exact duplicate bars are safe to re-import. Contradictory rows abort the batch. A displayed price is dated history, never a statement about what you can trade at now.
 
 ## What works
 
@@ -73,4 +73,4 @@ Simulation is for research. It does not send orders, estimate execution quality,
 3. **Market research panels**: sector/market breadth, derivatives and macro imports, local reports, saved workspaces and faster navigation.
 4. **Release candidate**: reproducible installers, data and schema compatibility, accessibility, performance, and platform checks. No v1 is declared until those are done.
 
-Development: `cargo fmt --all -- --check`; `cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics -p artha-sources`. Use Conventional Commits and a milestone PR to `main`.
+Development: `cargo fmt --all -- --check`; `cargo test --locked -p artha -p artha-domain -p artha-data -p artha-analytics`. Use Conventional Commits and a milestone PR to `main`.

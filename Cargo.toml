@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/domain", "crates/data", "crates/analytics", "crates/cli",
+  "crates/desktop",
+]
+default-members = ["crates/cli"]
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0

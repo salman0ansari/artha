@@ -1,0 +1,6 @@
+instrument,period_start,period_end,scope,filed_on,revenue_inr,net_profit_inr,debt_inr,equity_inr,current_assets_inr,current_liabilities_inr,source
+NSE:ALPHA,2025-04-01,2025-06-30,consolidated,2025-09-01,12000000,900000,3000000,6000000,6000000,2500000,Synthetic ALPHA revision
+NSE:ALPHA,2025-01-01,2025-03-31,consolidated,2025-05-10,10000000,-500000,3000000,5000000,,,Synthetic ALPHA filing
+NSE:ALPHA,2025-04-01,2025-06-30,consolidated,2025-08-10,12000000,1200000,3000000,6000000,6000000,2500000,Synthetic ALPHA filing
+NSE:DEMO,2025-04-01,2025-06-30,standalone,2025-08-11,5000000,600000.45,1200000,3000000,2000000,1000000,Synthetic DEMO filing
+BSE:900001,2025-04-01,2025-06-30,standalone,2025-08-12,0,-90000,0,-100000,300000,0,Synthetic BSE filing

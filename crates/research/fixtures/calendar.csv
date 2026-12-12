@@ -1,0 +1,8 @@
+event_id,announced_on,event_date,status,kind,instrument,title,source
+price-aug,2025-07-01,2025-09-12,scheduled,macro,,"Price index, August",Synthetic statistical calendar
+policy-3,2025-07-15,2025-09-25,scheduled,policy,,Policy review,Synthetic policy calendar
+alpha-brief,2025-08-12,2025-08-28,scheduled,earnings,NSE:ALPHA,Results briefing,Synthetic ALPHA update
+alpha-brief,2025-07-01,2025-08-25,scheduled,earnings,NSE:ALPHA,Results briefing,Synthetic ALPHA schedule
+bse-agm,2025-08-01,2025-08-29,scheduled,corporate,BSE:900001,Annual meeting,Synthetic BSE schedule
+bse-agm,2025-08-19,2025-08-29,cancelled,corporate,BSE:900001,Annual meeting,Synthetic BSE cancellation
+investor-day,2025-08-22,2025-09-18,scheduled,corporate,NSE:DEMO,Investor day,Synthetic DEMO schedule

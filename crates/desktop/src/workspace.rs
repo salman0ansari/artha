@@ -262,7 +262,11 @@ impl Desk {
         let cmd = key.modifiers.control || key.modifiers.platform;
         let k = key.key.as_str();
         if !cmd && k == "escape" {
-            self.action(Action::Panel(None), cx);
+            if self.error.take().is_some() {
+                cx.notify();
+            } else {
+                self.action(Action::Panel(None), cx);
+            }
             return;
         }
         match &mut self.pane {

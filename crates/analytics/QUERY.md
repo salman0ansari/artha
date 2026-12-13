@@ -54,3 +54,28 @@ was known then or reconstruct historical membership. The stored universe
 may have survivorship bias. The demo runs in memory; dated file screens
 open an existing Artha workspace read-only and reject WAL mode to avoid
 creating SQLite sidecars.
+
+## Save filters and rerun them
+
+```sh
+artha screen --save-recipe trend.json --query 'close > sma20' --min-volume 50000
+artha --demo screen --recipe trend.json --as-of 2025-02-01
+artha --demo --json screen --recipe trend.json
+```
+
+The first command writes [this recipe](../cli/fixtures/screen-demo.json)
+without opening a workspace or running a screen. Use a **new** local `.json`
+file in an existing private directory. Artha never replaces a file. In the
+synthetic demo, the dated run matches BSE:900001 and NSE:ALPHA on January 31;
+the latest run matches BSE:900001 and NSE:GAMMA instead.
+
+A recipe is a single UTF-8 JSON object of at most 4,096 bytes. Set `version`
+to `1` and include at least one filter: `query` (above), `min_volume` (whole
+number), `min_return_pct` / `max_return_pct` (one-session percentages),
+`min_rsi` / `max_rsi` (0–100), or `above_sma_20` (boolean, default false).
+Bounds are inclusive. Omit unused fields; unknown, duplicate and null fields
+are rejected. No prices, results, paths or credentials are saved.
+
+Use `--recipe` **instead of** inline filter flags. Choose `--as-of` only
+when running. Without `--demo`, recipe runs require an existing workspace
+and use the same read-only rules as dated screens, even without a cutoff.

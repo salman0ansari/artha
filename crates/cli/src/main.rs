@@ -5,14 +5,13 @@ mod live;
 mod local;
 mod market;
 mod research;
+mod screen;
 
 use anyhow::{Context, Result, bail};
-use artha_analytics::{
-    BacktestConfig, ScreenFilter, ScreenQuery, backtest, indicators, screen_query,
-};
+use artha_analytics::{BacktestConfig, backtest, indicators};
 use artha_data::{Database, default_path};
 use artha_domain::{Bar, format_inr, parse_inr};
-use clap::{Args, Parser, Subcommand};
+use clap::{Parser, Subcommand};
 use serde::Serialize;
 use std::{
     fs::File,
@@ -79,7 +78,7 @@ enum Command {
     /// Compute indicators from the instrument's local history.
     Indicators { instrument: String },
     /// Filter each instrument using its latest observed session.
-    Screen(ScreenArgs),
+    Screen(screen::ScreenArgs),
     /// Manage named chart settings in the selected workspace.
     View {
         #[command(subcommand)]
@@ -144,28 +143,6 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         slippage_bps: u32,
     },
-}
-
-#[derive(Args)]
-struct ScreenArgs {
-    /// Use stored bars through this trading date, inclusive. Not a historical membership list.
-    #[arg(long, value_name = "YYYY-MM-DD")]
-    as_of: Option<String>,
-    /// AND conditions, e.g. "close > sma20 AND rsi14 <= 65".
-    #[arg(long)]
-    query: Option<String>,
-    #[arg(long)]
-    min_volume: Option<u64>,
-    #[arg(long, allow_negative_numbers = true)]
-    min_return_pct: Option<f64>,
-    #[arg(long, allow_negative_numbers = true)]
-    max_return_pct: Option<f64>,
-    #[arg(long)]
-    min_rsi: Option<f64>,
-    #[arg(long)]
-    max_rsi: Option<f64>,
-    #[arg(long)]
-    above_sma_20: bool,
 }
 
 #[derive(Subcommand)]
@@ -247,6 +224,15 @@ fn workspace(path: Option<PathBuf>) -> Result<PathBuf> {
     path.map_or_else(default_path, Ok)
 }
 
+fn open_workspace(path: Option<PathBuf>, demo: bool) -> Result<Database> {
+    if demo {
+        let db = Database::memory()?;
+        db.load_demo()?;
+        return Ok(db);
+    }
+    Database::open(workspace(path)?).context("could not open the local market workspace")
+}
+
 fn run(cli: Cli) -> Result<()> {
     let output = Output {
         json: cli.json,
@@ -260,6 +246,7 @@ fn run(cli: Cli) -> Result<()> {
                 writeln!(o, "{}", path.display())
             });
         }
+        Command::Screen(args) => return screen::run(args, cli.db, &output),
         Command::View { command } => return local::views(command, cli.db, &output),
         #[cfg(feature = "local-notes")]
         Command::Note { file, model, port } => {
@@ -292,26 +279,14 @@ fn run(cli: Cli) -> Result<()> {
     if cli.demo && is_mutation {
         bail!("the synthetic demo is read-only; use a separate workspace for changes");
     }
-    let db = if cli.demo {
-        let db = Database::memory()?;
-        db.load_demo()?;
-        db
-    } else if let Command::Screen(ScreenArgs {
-        as_of: Some(date), ..
-    }) = &command
-    {
-        artha_domain::validate_date(date)?;
-        Database::open_read_only(workspace(cli.db)?)?
-    } else {
-        let path = workspace(cli.db)?;
-        Database::open(path).context("could not open the local market workspace")?
-    };
+    let db = open_workspace(cli.db, cli.demo)?;
     match command {
         #[cfg(feature = "upstox")]
         Command::Live { .. } => unreachable!("handled before opening the workspace"),
         #[cfg(feature = "local-notes")]
         Command::Note { .. } => unreachable!("handled before opening the workspace"),
         Command::Path
+        | Command::Screen(..)
         | Command::View { .. }
         | Command::Market { .. }
         | Command::Lab { .. }
@@ -478,47 +453,6 @@ fn run(cli: Cli) -> Result<()> {
                     "MACD (INR)            {}",
                     metric(last.macd_paise.map(|x| x / 100.0))
                 )
-            })
-        }
-        Command::Screen(args) => {
-            let filter = ScreenFilter {
-                min_volume: args.min_volume,
-                min_return_pct: args.min_return_pct,
-                max_return_pct: args.max_return_pct,
-                min_rsi: args.min_rsi,
-                max_rsi: args.max_rsi,
-                above_sma_20: args.above_sma_20,
-            };
-            let query = args
-                .query
-                .as_deref()
-                .map(ScreenQuery::parse)
-                .transpose()?
-                .unwrap_or_default();
-            filter.validate()?;
-            let mut rows = Vec::new();
-            db.for_each_history_through(args.as_of.as_deref(), |history| {
-                rows.extend(screen_query(history, &filter, &query)?);
-                Ok(())
-            })?;
-            output.show(&rows, |o| {
-                if let Some(date) = &args.as_of {
-                    writeln!(o, "Stored trading dates through {date} · research only")?;
-                }
-                if rows.is_empty() {
-                    writeln!(o, "No local instruments match.")?;
-                }
-                for row in &rows {
-                    writeln!(
-                        o,
-                        "{}  {}  close {} INR  volume {}",
-                        row.instrument,
-                        row.latest.date,
-                        format_inr(row.latest.close_paise),
-                        row.volume
-                    )?;
-                }
-                Ok(())
             })
         }
         Command::Backtest {

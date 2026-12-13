@@ -83,7 +83,7 @@ See [local workspace and CSV rules](docs/local-workspace.md) for details. Dates 
 | Desk | Coverage |
 | --- | --- |
 | Market | Local NSE/BSE daily OHLCV, source labels, watchlists and historical desktop charts |
-| Analytics | Session returns, SMA, EMA, RSI, MACD, and screens by latest session or trading-date cutoff |
+| Analytics | Session returns, SMA, EMA, RSI, MACD, and saved screens by latest session or trading-date cutoff |
 | Simulation | 40 built-in strategies, native Strategy Lab, declarative local JSON recipes, and configurable next-open costs |
 | Basket replay | Equal weight and top-N momentum with a named benchmark, same-session alignment and an audited fill ledger |
 | Crypto | Exact local candles, native charting and optional offline fractional daily spot replay in the CLI |
@@ -102,6 +102,7 @@ The Lab and replay engines work offline with explicitly eligible local data or t
 ```bash
 cargo run --locked -- --demo screen --query 'close > sma20 AND rsi14 <= 95'
 cargo run --locked -- --demo screen --as-of 2025-02-01 --query 'close > sma20'
+cargo run --locked -- --demo screen --recipe crates/cli/fixtures/screen-demo.json
 cargo run --locked -- fundamentals crates/research/fixtures/fundamentals.csv NSE:ALPHA 2025-08-15
 cargo run --locked -- calendar crates/research/fixtures/calendar.csv 2025-08-15 2025-09-30
 cargo run --locked -- --db practice.sqlite3 ledger --book paper deposit 2025-05-08 10000

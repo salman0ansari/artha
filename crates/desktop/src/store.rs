@@ -130,6 +130,11 @@ pub enum Job {
     Export(Arc<Preview>, PathBuf, oneshot::Sender<Result<()>>),
     Chart(View, Edit, oneshot::Sender<Response>),
     Research(Query, oneshot::Sender<Result<Sheet>>),
+    Screen(
+        bool,
+        crate::desk::screens::Request,
+        oneshot::Sender<Result<crate::desk::screens::Report>>,
+    ),
     Presets(
         bool,
         Option<SavedView>,
@@ -211,6 +216,21 @@ pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
                             )
                             .and_then(|db| read(db, &view, edit)),
                         );
+                    }
+                    Job::Screen(demo, request, reply) => {
+                        if request.cancelled() {
+                            continue;
+                        }
+                        // File screens must not create or adopt a workspace, even
+                        // when the Desk failed to open its writable connection.
+                        let result = if demo {
+                            database(&mut sample, true, &path).and_then(|db| request.run(db))
+                        } else {
+                            workspace_path(&path)
+                                .and_then(Database::open_read_only)
+                                .and_then(|db| request.run(&db))
+                        };
+                        let _ = reply.send(result);
                     }
                     Job::Research(query, reply) => {
                         let result = if matches!(query.panel, Panel::Movers | Panel::Breadth)

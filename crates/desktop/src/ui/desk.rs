@@ -8,6 +8,7 @@ mod inspector;
 mod lab;
 mod launcher;
 mod monitor;
+mod screens;
 
 use super::*;
 use crate::desk::company::{Command, Section};

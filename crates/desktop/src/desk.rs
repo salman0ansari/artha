@@ -4,6 +4,7 @@ pub mod board;
 pub mod company;
 pub mod crypto;
 mod palette;
+pub mod screens;
 pub use palette::{Palette, Pick};
 
 use crate::{
@@ -18,6 +19,7 @@ pub const TAIL: usize = 251;
 #[derive(Default)]
 pub struct Controls {
     pub palette: Option<Palette>,
+    pub screens: Option<screens::Screens>,
     pub expanded: bool,
     pub reader: company::Reader,
 }

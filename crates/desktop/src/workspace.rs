@@ -81,8 +81,31 @@ impl ReportView {
 }
 
 impl Desk {
-    // A single in-flight operation on the existing worker. The controller
-    // blocks pane/selection changes until the result or failure is delivered.
+    // All worker requests use a bounded, nonblocking send. Pane requests lock
+    // their view; a cancellable screen owns its own completion ticket instead.
+    pub(crate) fn dispatch<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(oneshot::Sender<Result<T>>) -> Job,
+        finish: impl FnOnce(&mut Self, Result<T>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (tx, rx) = oneshot::channel();
+        if self.worker.try_send(job(tx)).is_err() {
+            return false;
+        }
+        cx.spawn(async move |this, cx| {
+            let result = rx.await.unwrap_or_else(|_| {
+                Err(anyhow::anyhow!("Workspace worker stopped. Restart Artha."))
+            });
+            let _ = this.update(cx, |this, cx| {
+                finish(this, result);
+                cx.notify();
+            });
+        })
+        .detach();
+        true
+    }
+
     pub(crate) fn request<T: Send + 'static>(
         &mut self,
         job: impl FnOnce(oneshot::Sender<Result<T>>) -> Job,
@@ -90,29 +113,24 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         self.error = None;
-        let (tx, rx) = oneshot::channel();
-        if self.worker.try_send(job(tx)).is_err() {
-            self.error = Some("Workspace worker unavailable. Restart Artha.".into());
-            return;
-        }
-        self.loading = true;
-        cx.spawn(async move |this, cx| {
-            let result = rx.await;
-            let _ = this.update(cx, |this, cx| {
+        self.loading = self.dispatch(
+            job,
+            move |this, result| {
                 this.loading = false;
                 match result {
-                    Ok(Ok(data)) => {
+                    Ok(data) => {
                         if let Some(pane) = this.pane.as_mut() {
                             apply(pane, data);
                         }
                     }
-                    Ok(Err(e)) => this.error = Some(format!("{e:#}")),
-                    Err(_) => this.error = Some("Workspace worker stopped. Restart Artha.".into()),
+                    Err(e) => this.error = Some(format!("{e:#}")),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
+        if !self.loading {
+            self.error = Some("Workspace worker unavailable. Restart Artha.".into());
+        }
     }
 
     pub fn open_book(&mut self, book: Book, cx: &mut Context<Self>) {

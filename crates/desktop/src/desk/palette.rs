@@ -49,11 +49,21 @@ impl Palette {
                 bucket.push(symbol.clone());
             }
         }
-        // Always leave some space for discoverable commands on first open.
+        // An explicit command name remains usable even in an inventory
+        // full of matching prefixes. Qualified symbol searches are unchanged.
+        let screens = Pick::Command(
+            "Screens · Stock screener",
+            "Ctrl J",
+            Action::Screens(super::screens::Command::Open),
+        );
+        let explicit = matches!(query, "SCREEN" | "SCREENS" | "SCREENER");
+        if !self.compare && explicit {
+            self.picks.push(screens.clone());
+        }
         let max = if query.is_empty() && !self.compare {
             4
         } else {
-            LIMIT
+            LIMIT - self.picks.len()
         };
         let symbols = exact.into_iter().chain(starts).chain(contains).take(max);
         if self.compare {
@@ -66,6 +76,9 @@ impl Palette {
                 self.picks.push(Pick::Command(title, shortcut, action))
             }
         };
+        if !explicit && let Pick::Command(title, shortcut, action) = screens {
+            add(title, shortcut, action);
+        }
         if chart && !snapshot.bars.is_empty() {
             add(
                 "Financials",
@@ -300,6 +313,26 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn screen_command_stays_accessible_among_tickers_but_not_in_compare() {
+        let snapshot = Snapshot {
+            inventory: (0..20).map(|i| format!("NSE:SCREENS{i}")).collect(),
+            ..Default::default()
+        };
+        let mut menu = Palette::default();
+        menu.input("screens");
+        menu.update(&snapshot, false, false);
+        assert_eq!(menu.picks.len(), LIMIT);
+        assert!(matches!(
+            menu.picks.first(),
+            Some(Pick::Command(_, _, Action::Screens(_)))
+        ));
+        menu.compare = true;
+        menu.update(&snapshot, true, true);
+        assert_eq!(menu.picks.len(), LIMIT);
+        assert!(menu.picks.iter().all(|p| matches!(p, Pick::Compare(_))));
+    }
+
     #[test]
     fn ranks_exact_before_partial_and_keeps_cancel_side_effect_free() {
         let snapshot = Snapshot {

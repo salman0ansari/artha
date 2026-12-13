@@ -53,6 +53,7 @@ enum Action {
     Lab(lab::Command),
     Crypto(desk::crypto::Command),
     Board(desk::board::Command),
+    Screens(desk::screens::Command),
     Company(desk::company::Command),
     #[cfg(feature = "upstox")]
     Quotes,
@@ -256,6 +257,7 @@ impl Desk {
         if self.loading
             || self.picking
             || self.controls.palette.is_some()
+            || self.controls.screens.is_some()
             || self.price_path.is_some()
         {
             return;
@@ -291,7 +293,12 @@ impl Desk {
             }
             return;
         }
-        if self.picking
+        if let Action::Screens(command) = a {
+            self.screen_command(command, cx);
+            return;
+        }
+        if self.controls.screens.is_some()
+            || self.picking
             || (self.loading
                 && (self.explorer.panel.is_some() || self.presets.open || self.pane.is_some()))
         {
@@ -475,7 +482,7 @@ impl Desk {
     }
 
     fn inspect(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.price_path.is_some() {
+        if self.price_path.is_some() || self.controls.screens.is_some() {
             return;
         }
         let (origin, w) = self.hit.get();
@@ -500,6 +507,10 @@ impl Desk {
             self.price_key(event, cx);
             return;
         }
+        if self.controls.screens.is_some() && !(cmd && key.key == "w") {
+            self.screen_key(event, window.viewport_size().height.into(), cx);
+            return;
+        }
         if self.desk_key(event, cx) {
             return;
         }
@@ -508,6 +519,7 @@ impl Desk {
                 window.remove_window();
                 return;
             }
+            (true, "j") if !event.is_held => Some(Action::Screens(desk::screens::Command::Open)),
             (true, "s") => Some(Action::Presets),
             (true, "e") => Some(Action::Report),
             (true, "o") => Some(Action::Open),

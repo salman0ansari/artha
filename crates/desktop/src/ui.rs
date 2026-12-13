@@ -165,17 +165,22 @@ fn choice(selected: bool) -> Tone {
     if selected { Tone::Active } else { Tone::Quiet }
 }
 
+fn wordmark() -> Div {
+    row()
+        .gap_3()
+        .child(
+            row()
+                .gap(px(3.))
+                .items_end()
+                .children([8., 18., 13., 21.].map(|h| div().w(px(4.)).h(px(h)).bg(rgb(COPPER)))),
+        )
+        .child(label("ARTHA", 17., INK).font_weight(FontWeight::BOLD))
+}
+
 impl Desk {
     fn header(&self, width: f32, cx: &Context<Self>) -> Div {
         let demo = self.view.demo;
         let busy = self.loading || self.picking;
-        let brand =
-            row()
-                .gap_3()
-                .child(row().gap(px(3.)).items_end().children(
-                    [8., 18., 13., 21.].map(|h| div().w(px(4.)).h(px(h)).bg(rgb(COPPER))),
-                ))
-                .child(label("ARTHA", 17., INK).font_weight(FontWeight::BOLD));
         let group = if self.pane.is_some() {
             None
         } else {
@@ -268,7 +273,13 @@ impl Desk {
             .border_b_1()
             .border_color(rgb(EDGE))
             .justify_between()
-            .child(row().gap_3().child(brand).child(rule()).child(navigation))
+            .child(
+                row()
+                    .gap_3()
+                    .child(wordmark())
+                    .child(rule())
+                    .child(navigation),
+            )
             .child(self.launch_field(width, cx))
             .child(
                 row()
@@ -890,7 +901,11 @@ impl Desk {
                     }))
             })
             .child(plot.element(
-                self.hit.clone(),
+                if interactive {
+                    self.hit.clone()
+                } else {
+                    Default::default()
+                },
                 self.candles,
                 if interactive {
                     self.cursor
@@ -1227,14 +1242,22 @@ impl Render for Desk {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
         let compact = viewport.width < px(1050.) || viewport.height < px(680.);
-        col()
+        let root = col()
             .size_full()
             .bg(rgb(BASE))
             .text_color(rgb(INK))
             .text_size(px(13.))
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key))
-            .on_drop(cx.listener(Self::dropped))
+            .on_key_down(cx.listener(Self::key));
+        if let Some(screens) = &self.controls.screens {
+            return root.child(self.screen_panel(
+                screens,
+                viewport.width.into(),
+                viewport.height.into(),
+                cx,
+            ));
+        }
+        root.on_drop(cx.listener(Self::dropped))
             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(rgb(COPPER)))
             .relative()
             .child(self.header(viewport.width.into(), cx))

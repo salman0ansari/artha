@@ -104,18 +104,9 @@ impl Market {
                 && visible
                     .last()
                     .is_some_and(|b| b.date == report.as_of && b.close_paise == row.close_paise)
+                && let Some(plot) = crate::chart::Plot::recent(&bars[..end])?
             {
-                // A 20-session / 21-point chart needs 19 earlier closes for its first
-                // simple moving average. No derived warmup is synthesized.
-                let history = &bars[end.saturating_sub(40)..end];
-                let data = crate::store::Snapshot {
-                    indicators: artha_analytics::indicators(history)?.into(),
-                    bars: history.to_vec().into(),
-                    ..Default::default()
-                };
-                if let Some(plot) = crate::chart::Plot::through(&data, history.len(), 20) {
-                    trends.insert(row.instrument.clone(), plot);
-                }
+                trends.insert(row.instrument.clone(), plot);
             }
         }
         Ok(Self { report, trends })

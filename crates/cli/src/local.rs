@@ -2,7 +2,7 @@ use crate::{Output, workspace};
 use anyhow::{Result, ensure};
 use artha_views::{ChartStyle, SavedView, Views};
 use clap::{Args, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Subcommand)]
 pub enum View {
@@ -92,18 +92,12 @@ pub fn views(command: View, db: Option<PathBuf>, out: &Output) -> Result<()> {
     }
 }
 
-#[cfg(feature = "local-notes")]
-pub fn summarize(file: PathBuf, model: &str, port: Option<u16>, out: &Output) -> Result<()> {
+pub(super) fn read_bounded(file: &Path, limit: usize) -> Result<Vec<u8>> {
     use std::io::Read;
-    ensure!(
-        !out.demo,
-        "choose an already exported, labeled Markdown report"
-    );
-    let limit = artha_local_notes::MAX_REPORT_BYTES;
-    let inspected = std::fs::symlink_metadata(&file)?;
+    let inspected = std::fs::symlink_metadata(file)?;
     ensure!(
         inspected.is_file() && inspected.len() <= limit as u64,
-        "expected a bounded regular report file"
+        "expected a bounded regular file"
     );
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
@@ -116,14 +110,21 @@ pub fn summarize(file: PathBuf, model: &str, port: Option<u16>, out: &Output) ->
     let observed = file.metadata()?;
     ensure!(
         observed.is_file() && observed.len() <= limit as u64,
-        "expected a bounded regular report file"
+        "expected a bounded regular file"
     );
     let mut raw = Vec::new();
     file.take((limit as u64) + 1).read_to_end(&mut raw)?;
+    ensure!(raw.len() <= limit, "file exceeds the size bound");
+    Ok(raw)
+}
+
+#[cfg(feature = "local-notes")]
+pub fn summarize(file: PathBuf, model: &str, port: Option<u16>, out: &Output) -> Result<()> {
     ensure!(
-        raw.len() <= limit,
-        "report exceeds the local notes size bound"
+        !out.demo,
+        "choose an already exported, labeled Markdown report"
     );
+    let raw = read_bounded(&file, artha_local_notes::MAX_REPORT_BYTES)?;
     let report = String::from_utf8(raw)?;
     let note = artha_local_notes::summarize(model, &report, port)?;
     out.show(&note, |o| writeln!(o, "{note}"))

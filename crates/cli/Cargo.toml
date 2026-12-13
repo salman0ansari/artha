@@ -6,7 +6,7 @@ publish = false
 description = "The local financial terminal for Indian markets"
 
 [features]
-local-notes = ["dep:artha-local-notes", "dep:libc"]
+local-notes = ["dep:artha-local-notes"]
 upstox = ["artha-sources/upstox"]
 
 [dependencies]
@@ -25,10 +25,8 @@ artha-local-notes = { path = "../local-notes", optional = true }
 artha-analytics = { path = "../analytics" }
 clap = { version = "4.6", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
-libc = { version = "0.2", optional = true }
-
-[dev-dependencies]
-tempfile = "3"
+libc = "0.2"

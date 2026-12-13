@@ -92,6 +92,11 @@ impl Snapshot {
 
 type Response = Result<Snapshot>;
 pub enum Job {
+    Forward(
+        bool,
+        Box<crate::lab::forward::Request>,
+        oneshot::Sender<Result<crate::lab::forward::Study>>,
+    ),
     Basket(
         bool,
         Box<crate::lab::basket::Request>,
@@ -137,6 +142,12 @@ pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
             let mut demo_views = None;
             for job in rx {
                 match job {
+                    Job::Forward(demo, request, reply) => {
+                        let result =
+                            database(if demo { &mut sample } else { &mut local }, demo, &path)
+                                .and_then(|db| request.evaluate(db));
+                        let _ = reply.send(result);
+                    }
                     Job::Basket(demo, request, reply) => {
                         let result =
                             database(if demo { &mut sample } else { &mut local }, demo, &path)

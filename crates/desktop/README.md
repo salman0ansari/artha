@@ -14,6 +14,7 @@ From the repository root, run `cargo run --locked -p artha-desktop -- --demo` fo
 | 7 | Portfolio | Read the existing manual book after explicit confirmation. |
 | 8 | Paper | Read the separate hypothetical book after explicit confirmation. |
 | L | Strategy Lab | Use authorized daily history from the local workspace for a hypothetical replay. |
+| T | Strategy Lab → Walk-forward | Compare a fixed equity parameter grid on disjoint future blocks of authorized daily history. |
 | B | Strategy Lab → Basket replay | Select two or more NSE/BSE stocks with matching eligible sessions and an optional benchmark. |
 | E | Chart → Report | Preview the chosen observation, then explicitly export a new Markdown file. |
 
@@ -38,6 +39,15 @@ Press **Ctrl/Cmd+L** to start with the Desk's selected stock. The demo replays s
 - Review the parameters, starting INR and allocation, fee and adverse slippage per fill (100 basis points = 1%). Default fees and slippage are zero. Signals use completed closes; fills are at the next observed open with whole shares. The buy-and-hold comparison uses the same dates, sizing and costs. A position at the end is marked at the closing price, not sold. Taxes, exchange charges and corporate actions are not inferred.
 - The chart shows both equity curves and the strategy's decline from peak equity. Hover for values, click to pin, step with ←/→ or Home/End, or select a table row. **T** switches between fills and daily marks. Page Up/Down moves between pages. Large histories are reduced only for drawing; the ledger and calculations keep all observations.
 - These are hypothetical results, not orders or forecasts. Use only data you have permission to simulate. The crypto viewer is separate.
+
+### Walk-forward validation
+
+Press **Ctrl/Cmd+T** or choose **Walk-forward** in the single-stock Lab. Demo runs the [fixed momentum grid](../cli/fixtures/walk-forward.json) on synthetic BSE:900001. Local mode requires one explicitly selected version 1 JSON recipe bundle (**Open grid**, Ctrl/Cmd+O or drop). Preview is inert. Choose 2–12 distinct settings of one strategy with identical execution settings. **Run folds** or **Ctrl/Cmd+Enter** starts the study. A local grid is never auto-run, even on refresh.
+
+- Edit the ticker, inclusive IST date bounds, initial train, validation and step with Tab / Shift+Tab. Blank dates allow the full history. Windows count observed sessions only. Permission checks cover all rows for the stock before slicing. Editing clears the previous study.
+- Training expands from the first included observation. Each winner has the highest net training equity (ties by ID). Only that winner and buy & hold run on the next complete holdout, with separate fresh cash, whole shares, next-observed-open fills and the grid’s costs. **No compounding**: the means are arithmetic. Final open shares are marked at the last holdout close. A pending action never fills outside the fold.
+- Step must be at least validation. Larger steps leave training-only gaps. The final incomplete remainder is unscored. At least two complete holdouts are required. See the [CLI rules and limits](../../docs/walk-forward.md).
+- Use ↑/↓ or click a holdout to change both the chart and ledger. **D** shows training ranks. **T** switches the selected holdout’s daily marks and fills. Use ←/→ for dates and Page Up/Down for table pages. **Review grid** clears the study to inspect settings. **Ctrl/Cmd+L** returns to single-stock replay. This view does not test baskets or crypto.
 
 ### Replay a stock basket
 

@@ -1074,6 +1074,16 @@ impl Desk {
                     "Read only   /   INR   /   No streaming",
                     "Ctrl / Cmd + A   Select all      Ctrl / Cmd + V   Paste      Enter   Fetch once      Esc   Chart",
                 ),
+                Pane::Lab(lab) if lab.forward.is_some() => (
+                    "Equities only  /  INR  /  No orders",
+                    if lab.path.is_some() {
+                        "Ctrl / Cmd + V   Paste path     Enter   Preview     Esc   Cancel"
+                    } else if lab.editing.is_some() {
+                        "Tab   Next field     Ctrl / Cmd + Enter   Run folds     Esc   Leave input"
+                    } else {
+                        "↑↓   Fold     ←→   Session     D   Ranks     T   Ledger     PgUp/Dn   Page     Ctrl + Enter   Run"
+                    },
+                ),
                 Pane::Lab(lab) if lab.basket.is_some() => (
                     "Equities only  /  INR  /  No orders",
                     if lab.editing.is_some() {

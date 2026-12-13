@@ -1,5 +1,6 @@
 mod basket;
 mod bundles;
+mod forward;
 mod plot;
 
 use super::*;
@@ -180,6 +181,8 @@ impl Desk {
         let recipes = lab.library.is_some();
         let spot = lab.form.spot.as_ref();
         let basket_state = lab.basket.as_ref();
+        let walk = lab.forward.as_ref();
+        let issue = walk.and_then(|w| w.input_issue(&lab.form));
         let demo = self.view.demo;
         let title_bar = row()
             .px_3()
@@ -190,7 +193,9 @@ impl Desk {
             .border_color(rgb(EDGE))
             .child(
                 label(
-                    if basket_state.is_some() {
+                    if walk.is_some() {
+                        "Walk-forward"
+                    } else if basket_state.is_some() {
                         "Basket replay"
                     } else if spot.is_some() {
                         "Spot replay"
@@ -212,18 +217,29 @@ impl Desk {
                 12.,
                 if demo { COPPER } else { MUTED },
             ))
-            .when(width > 1000. || (!recipes && spot.is_some()), |s| {
-                s.child(caption(if basket_state.is_some() {
-                    "Equities only   /   Matched sessions   /   Next open"
-                } else if spot.is_some() {
-                    "Daily UTC   /   Fractional lots   /   Next observed open"
-                } else {
-                    "Daily   /   End-of-day signal   /   Next observed open"
-                }))
-            })
+            .when(
+                walk.is_some() || width > 1000. || (!recipes && spot.is_some()),
+                |s| {
+                    s.child(caption(if walk.is_some() && width <= 1000. {
+                        "Fresh cash per fold   /   No compounding"
+                    } else if walk.is_some() {
+                        "Expanding train   /   Next open   /   Fresh cash per fold"
+                    } else if basket_state.is_some() {
+                        "Equities only   /   Matched sessions   /   Next open"
+                    } else if spot.is_some() {
+                        "Daily UTC   /   Fractional lots   /   Next observed open"
+                    } else {
+                        "Daily   /   End-of-day signal   /   Next observed open"
+                    }))
+                },
+            )
             .child(spacer())
             .when(width >= 1220., |s| {
-                s.child(caption("Hypothetical   /   Long or flat"))
+                s.child(caption(if walk.is_some() {
+                    "No compounding"
+                } else {
+                    "Hypothetical   /   Long or flat"
+                }))
             })
             .when(recipes, |s| {
                 s.child(button(
@@ -234,10 +250,14 @@ impl Desk {
                     cx,
                 ))
             })
-            .when(recipes && lab.outcome.is_some(), |s| {
+            .when((recipes || walk.is_some()) && lab.outcome.is_some(), |s| {
                 s.child(button(
                     "review",
-                    "Preview",
+                    if walk.is_some() {
+                        "Review grid"
+                    } else {
+                        "Preview"
+                    },
                     Action::Lab(LabCommand::Review),
                     Tone::Secondary,
                     cx,
@@ -255,12 +275,12 @@ impl Desk {
             .when(spot.is_none() && !recipes, |s| {
                 s.child(button(
                     "swap-basket",
-                    if basket_state.is_some() {
+                    if basket_state.is_some() || walk.is_some() {
                         "Single stock"
                     } else {
                         "Basket"
                     },
-                    Action::Lab(if basket_state.is_some() {
+                    Action::Lab(if basket_state.is_some() || walk.is_some() {
                         LabCommand::Open
                     } else {
                         LabCommand::Basket(BasketCommand::Open)
@@ -270,11 +290,29 @@ impl Desk {
                 ))
             })
             .when(
-                spot.is_none() && basket_state.is_none() && (!demo || !recipes),
+                spot.is_none() && basket_state.is_none() && !recipes && walk.is_none(),
+                |s| {
+                    s.child(button(
+                        "walk-forward",
+                        "Walk-forward",
+                        Action::Lab(LabCommand::Forward),
+                        Tone::Secondary,
+                        cx,
+                    ))
+                },
+            )
+            .when(
+                spot.is_none() && basket_state.is_none() && (!demo || (!recipes && walk.is_none())),
                 |s| {
                     s.child(button(
                         "open-recipes",
-                        if demo { "Example JSON" } else { "Open JSON…" },
+                        if walk.is_some() {
+                            "Open grid…"
+                        } else if demo {
+                            "Example JSON"
+                        } else {
+                            "Open JSON…"
+                        },
                         Action::Open,
                         Tone::Secondary,
                         cx,
@@ -285,20 +323,24 @@ impl Desk {
                 "run-model",
                 if self.loading {
                     "Working…"
+                } else if walk.is_some() {
+                    "Run folds"
                 } else if recipes {
                     "Test recipe"
                 } else {
                     "Run   ↵"
                 },
                 Action::Lab(LabCommand::Run),
-                if self.loading {
+                if self.loading || issue.is_some() || walk.is_some_and(|w| w.grid.is_none()) {
                     Tone::Disabled
                 } else {
                     Tone::Primary
                 },
                 cx,
             ));
-        let main = if let Some(out) = &lab.outcome {
+        let main = if let Some(walk) = walk {
+            self.forward_panel(lab, walk, width - left, height, issue.as_deref(), cx)
+        } else if let Some(out) = &lab.outcome {
             let r = &out.report;
             let available = width - left;
             let head = row()
@@ -422,7 +464,9 @@ impl Desk {
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .child(if let Some(state) = basket_state {
+                .child(if let Some(walk) = walk {
+                    forward::controls(lab, walk, left, cx)
+                } else if let Some(state) = basket_state {
                     basket::controls(lab, state, left, cx)
                 } else {
                     self.lab_controls(lab, left, cx)
@@ -614,6 +658,12 @@ impl Desk {
         {
             return basket::bottom(lab, state, out, width, height, cx);
         }
+        if let Some(walk) = &lab.forward
+            && walk.ranks
+            && let Some(fold) = walk.current()
+        {
+            return forward::ranks(walk, fold, width, cx);
+        }
         let daily = lab.daily;
         let base = if lab.basket.is_some() && !daily {
             "SHARES".into()
@@ -637,6 +687,8 @@ impl Desk {
             .flex_none()
             .child(if let Some(state) = &lab.basket {
                 basket::tabs(state, daily, cx)
+            } else if let Some(walk) = &lab.forward {
+                forward::tabs(walk, daily, cx)
             } else {
                 row()
                     .gap_2()

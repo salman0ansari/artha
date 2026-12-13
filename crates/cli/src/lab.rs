@@ -1,4 +1,5 @@
 //! Explicit, bounded declarative strategy recipes. They are data, never code.
+mod readiness;
 mod walk_forward;
 use crate::{Output, workspace};
 use anyhow::{Context, Result, ensure};
@@ -27,6 +28,8 @@ struct ComparisonRow<'a> {
 
 #[derive(Subcommand)]
 pub enum Lab {
+    /// Inspect one symbol’s daily history, simulation eligibility and warm-up without a replay.
+    Readiness(readiness::Args),
     /// Select fixed equity parameters on expanding past windows; test on disjoint holdouts.
     WalkForward(walk_forward::Args),
     /// Compare same-session historical instruments in a long-only basket.
@@ -253,6 +256,7 @@ impl Dataset {
 
 pub fn run(command: Lab, db: Option<PathBuf>, out: &Output) -> Result<()> {
     match command {
+        Lab::Readiness(args) => readiness::run(args, db, out),
         Lab::WalkForward(args) => walk_forward::run(args, db, out),
         Lab::Basket(args) => run_basket(args, db, out),
         Lab::List => {

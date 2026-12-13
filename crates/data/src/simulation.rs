@@ -1,9 +1,16 @@
 //! Product guard for explicitly tagged NSE website observations. It is not a
 //! license detector: other user-supplied sources still need appropriate rights.
+mod readiness;
+pub use readiness::{ObservationSpan, ReplayCoverage, ReplayInput};
+
 use super::{Database, checked_bar};
 use anyhow::{Result, ensure};
 use artha_domain::{Bar, normalize_instrument};
 use rusqlite::{Transaction, TransactionBehavior, params};
+
+const HISTORY_QUERY: &str =
+    "SELECT instrument,date,open_paise,high_paise,low_paise,close_paise,volume
+     FROM bars WHERE instrument = ?1 ORDER BY date";
 
 pub const NSE_UDIFF_RESEARCH_PREFIX: &str = "nse-udiff-local:";
 
@@ -25,10 +32,7 @@ impl Database {
             "NSE website observations are not available for simulation; use a separate workspace with authorized inputs or --demo"
         );
         let bars = {
-            let mut stmt = tx.prepare(
-                "SELECT instrument,date,open_paise,high_paise,low_paise,close_paise,volume
-                 FROM bars WHERE instrument = ?1 ORDER BY date",
-            )?;
+            let mut stmt = tx.prepare(HISTORY_QUERY)?;
             stmt.query_and_then([symbol], checked_bar)?
                 .collect::<Result<Vec<_>>>()?
         };

@@ -25,6 +25,37 @@ Supply an existing local workspace with `--db` and omit `--demo` for your own au
 
 A plugin is an explicit versioned JSON recipe bundle with a stable ID, human-readable label, built-in strategy type, and bounded parameters. It contains no executable or dynamic-library path, imports no network data, and needs no shell. Unknown fields, invalid intervals, duplicate IDs and oversized requests fail validation. The default engine uses whole shares; cryptocurrency requires separate fractional-lot accounting rather than treating a coin as a share.
 
+## Check one equity history before a replay
+
+```sh
+target/debug/artha --demo lab readiness NSE:ALPHA --strategy sma_cross
+target/debug/artha --demo --json lab readiness NSE:ALPHA \
+  --plugin crates/cli/fixtures/strategy-demo.json --strategy trend \
+  --from 2025-01-06 --through 2025-02-03
+```
+
+Use a preset ID from `lab list`, or the exact recipe ID with `--plugin`.
+Without either, `buy_and_hold` checks the two-bar baseline. The second example
+selects 21 of the 90 synthetic daily rows. The trend recipe needs 21 closes
+**and** a following open. Extending `--through` to `2025-02-04` includes that
+open. Warm-up starts inside the inclusive date window, just like `lab run`.
+
+The report shows available and selected daily OHLCV spans, eligible row counts
+and the earliest possible decision and next open. It does not run the strategy
+or predict a signal. `--json` returns a successful report with `data.status` set
+to `ready`, `partial_range`, `insufficient_history`, `empty_range`, `no_history`
+or `research_only`. Invalid arguments and unreadable workspaces fail instead.
+A partial range has enough observed rows but extends past the stored dates by
+more than weekend-only margins. Actual weekend observations still count.
+No holiday calendar, internal gap count or complete coverage is inferred.
+
+For your own workspace, replace `--demo` with `--db PATH`. Inspection opens an
+existing Artha SQLite file read-only, never initializes one and refuses WAL
+mode to avoid sidecar writes. A research-only tag **anywhere** in this symbol's
+history blocks all its rows, even with a second source or narrower dates.
+The report exposes no prices or source labels. Eligibility reflects Artha's
+local provenance guard, not proof of data rights.
+
 ## What the data can test
 
 | Inputs | Strategy families |

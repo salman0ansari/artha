@@ -2,11 +2,21 @@
 //! selected instrument's dated preview are rendered, never the entire result.
 use super::*;
 use crate::desk::screens::{
-    Command, EXAMPLES, Editor, Focus, Hit, LIMIT, Report, Screens, page_size,
+    Command, EXAMPLES, Editor, Focus, Hit, LIMIT, LIST_PAGE, ListPicker, Report, Screens, page_size,
 };
 
 fn control(cmd: Command) -> Action {
     Action::Screens(cmd)
+}
+
+// The chooser and scope note retain the complete name. Keep both compact
+// labels distinct from the All symbols action, even for a list named that.
+fn list_caption(name: &str, width: f32) -> String {
+    let limit = if width < 1050. { 14 } else { 23 };
+    match name.char_indices().nth(limit) {
+        Some((end, _)) => format!("List · {}…", name[..end].trim_end()),
+        None => format!("List · {name}"),
+    }
 }
 
 fn field(
@@ -103,11 +113,33 @@ fn editor(state: &Screens, width: f32, cx: &Context<Desk>) -> Div {
             !state.watch,
             cx,
         ))
+        .child(
+            row()
+                .id("screen-watch")
+                .h(px(23.))
+                .px(px(7.))
+                .max_w(px(if width < 1050. { 142. } else { 208. }))
+                .min_w_0()
+                .cursor_pointer()
+                .when(state.watch, |s| {
+                    s.bg(rgb(TINT)).border_b_1().border_color(rgb(COPPER))
+                })
+                .hover(|s| s.bg(rgb(HOVER)))
+                .on_click(cx.listener(|d, _, _, cx| d.action(control(Command::Watch(true)), cx)))
+                .child(
+                    label(
+                        list_caption(&state.list_name, width),
+                        12.,
+                        if state.watch { COPPER } else { MUTED },
+                    )
+                    .truncate(),
+                ),
+        )
         .child(tiny(
-            "screen-watch",
-            "Default watchlist",
-            control(Command::Watch(true)),
-            state.watch,
+            "choose-screen-list",
+            "Choose list…",
+            control(Command::Lists),
+            false,
             cx,
         ))
         .child(rule())
@@ -121,13 +153,16 @@ fn editor(state: &Screens, width: f32, cx: &Context<Desk>) -> Div {
                 }),
         )
         .child(spacer())
-        .child(caption(if state.busy() {
-            "Esc to cancel"
-        } else if state.focus == Focus::Results {
-            "Ctrl + Enter to rerun"
-        } else {
-            "Enter to run"
-        }));
+        .when(width >= 1050., |s| {
+            s.child(caption(if state.busy() {
+                "Esc to cancel"
+            } else if state.focus == Focus::Results {
+                "Ctrl + Enter to rerun"
+            } else {
+                "Enter to run"
+            }))
+        });
+    let membership;
     let (note, ink) = if let Some(problem) = state.problem() {
         (problem, DOWN)
     } else if state.busy() {
@@ -135,11 +170,20 @@ fn editor(state: &Screens, width: f32, cx: &Context<Desk>) -> Div {
             "Reading stored observations…   Esc returns immediately and discards this run.",
             COPPER,
         )
-    } else if state.watch {
-        (
-            "Current Default membership, not historical. Cutoff includes that day. Missing sessions stay missing.",
-            MUTED,
-        )
+    } else if let Some(name) = state.scope() {
+        let mut counts = String::new();
+        if let Some(r) = state.result.as_ref().filter(|_| state.current()) {
+            let unit = if r.members == 1 { "member" } else { "members" };
+            counts = format!("{} current {unit} · ", r.members);
+            if r.scanned < r.members {
+                counts.push_str(&format!(
+                    "{} without eligible prices · ",
+                    r.members - r.scanned
+                ));
+            }
+        }
+        membership = format!("{name}   /   {counts}Cutoff applies to prices, not membership.");
+        (membership.as_str(), MUTED)
     } else {
         (
             "Optional cutoff: YYYY-MM-DD, inclusive. Each symbol uses its own last stored session. No forward fill.",
@@ -159,6 +203,128 @@ fn editor(state: &Screens, width: f32, cx: &Context<Desk>) -> Div {
                 .h(px(29.))
                 .child(label(note, 12., ink).truncate()),
         )
+}
+
+fn lists(picker: &ListPicker, state: &Screens, cx: &Context<Desk>) -> Div {
+    let start = picker.at / LIST_PAGE * LIST_PAGE;
+    let end = (start + LIST_PAGE).min(picker.match_count());
+    let panel = col()
+        .id("screen-lists")
+        .w(px(704.))
+        .bg(rgb(PANEL))
+        .shadow_lg()
+        .border_1()
+        .border_color(rgb(EDGE))
+        .on_mouse_down_out(cx.listener(|d, _, _, cx| d.action(control(Command::Close), cx)))
+        .child(
+            row()
+                .h(px(43.))
+                .px_3()
+                .gap_3()
+                .bg(rgb(STRIP))
+                .child(label("Choose watchlist", 14., INK).font_weight(FontWeight::SEMIBOLD))
+                .child(spacer())
+                .child(button(
+                    "list-cancel",
+                    "Cancel   Esc",
+                    control(Command::Close),
+                    Tone::Quiet,
+                    cx,
+                )),
+        )
+        .child(
+            row()
+                .h(px(43.))
+                .px_3()
+                .gap_2()
+                .border_b_1()
+                .border_color(rgb(EDGE))
+                .child(number("›", 16., COPPER))
+                .child(label(&picker.filter, 13., INK).truncate())
+                .child(div().h(px(16.)).w(px(1.)).bg(rgb(COPPER)))
+                .when(picker.filter.is_empty(), |s| {
+                    s.child(label("Type to filter watchlists", 13., QUIET))
+                }),
+        );
+    let panel = if let Some(note) = picker.message() {
+        panel.child(label(note, 13., MUTED).truncate().p_4())
+    } else {
+        panel.children((start..end).filter_map(|i| {
+            let name = picker.name(i)?;
+            let active = picker.at == i;
+            Some(
+                row()
+                    .id(("screen-list", i))
+                    .h(px(36.))
+                    .px_3()
+                    .gap_3()
+                    .border_l_2()
+                    .border_color(rgb(if active { COPPER } else { PANEL }))
+                    .when(active, |s| s.bg(rgb(FOCUS)))
+                    .hover(|s| s.bg(rgb(HOVER)))
+                    .cursor_pointer()
+                    .on_click(
+                        cx.listener(move |d, _, _, cx| d.action(control(Command::PickList(i)), cx)),
+                    )
+                    .child(
+                        number(name, 13., if active { COPPER } else { INK })
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    )
+                    .when(state.scope() == Some(name), |s| s.child(caption("Current"))),
+            )
+        }))
+    };
+    let footer = row()
+        .h(px(39.))
+        .gap_2()
+        .px_3()
+        .bg(rgb(STRIP))
+        .child(caption(
+            "↑ ↓   Select       Enter   Use list       Ctrl + U   Clear",
+        ))
+        .child(spacer())
+        .when(
+            picker.match_count() > LIST_PAGE && picker.message().is_none(),
+            |s| {
+                s.child(caption(format!(
+                    "{}–{end} of {}",
+                    start + 1,
+                    picker.match_count()
+                )))
+                .child(button(
+                    "screen-list-prev",
+                    "Previous",
+                    control(Command::ListPage(start.saturating_sub(LIST_PAGE))),
+                    if start > 0 {
+                        Tone::Quiet
+                    } else {
+                        Tone::Disabled
+                    },
+                    cx,
+                ))
+                .child(button(
+                    "screen-list-next",
+                    "Next",
+                    control(Command::ListPage(end)),
+                    if end < picker.match_count() {
+                        Tone::Quiet
+                    } else {
+                        Tone::Disabled
+                    },
+                    cx,
+                ))
+            },
+        );
+    col()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .bg(gpui::rgba(0x030711ba))
+        .pt(px(88.))
+        .items_center()
+        .child(panel.child(footer))
 }
 
 fn help(state: &Screens, cx: &Context<Desk>) -> Div {
@@ -348,11 +514,14 @@ fn table(state: &Screens, report: &Report, width: f32, height: f32, cx: &Context
             INK,
         ))
         .child(rule())
-        .child(caption(if report.watch {
-            "Default · current list"
-        } else {
-            "All symbols"
-        }))
+        .child(
+            caption(report.list.as_ref().map_or_else(
+                || "All symbols".to_owned(),
+                |name| list_caption(name, width),
+            ))
+            .max_w(px(if width < 1050. { 132. } else { 220. }))
+            .min_w_0(),
+        )
         .child(number(date_text, 12., MUTED))
         .child(spacer())
         .when(report.matches > LIMIT, |s| {
@@ -405,16 +574,27 @@ fn table(state: &Screens, report: &Report, width: f32, height: f32, cx: &Context
         );
     }
     if n == 0 {
-        let hint = if report.scanned == 0 {
-            "No stored prices in this scope through the chosen date."
+        let (title, hint) = if report.list.is_some() && report.members == 0 {
+            (
+                "Empty watchlist",
+                "This watchlist has no members. Choose another list or All symbols.",
+            )
+        } else if report.scanned == 0 {
+            (
+                "No priced symbols",
+                "No stored prices in this scope through the chosen date.",
+            )
         } else {
-            "Try a broader expression or a later cutoff. Missing indicators cannot match."
+            (
+                "No matches",
+                "Try a broader expression or a later cutoff. Missing indicators cannot match.",
+            )
         };
         return output.child(
             col()
                 .p_4()
                 .gap_2()
-                .child(label("No matches", 16., INK))
+                .child(label(title, 16., INK))
                 .child(label(hint, 13., MUTED)),
         );
     }
@@ -600,9 +780,9 @@ impl Desk {
         let keys = if state.busy() {
             "Esc   Cancel screen"
         } else if state.focus == Focus::Results {
-            "↑↓   Select      PgUp / PgDn   Page      Enter   Latest chart      Tab   Edit      Ctrl + Space   Scope      Esc   Back"
+            "↑↓   Select     PgUp / PgDn   Page     Enter   Latest chart     Ctrl + P   Lists     Ctrl + Space   Scope     Esc   Back"
         } else {
-            "Tab   Field      Ctrl + A   Select all      Ctrl + V   Paste      Ctrl + Space   Scope      Enter   Run      Esc   Back"
+            "Tab   Field     Ctrl + V   Paste     Ctrl + P   Lists     Ctrl + Space   Scope     Enter   Run     Esc   Back"
         };
         body.child(
             row()
@@ -621,5 +801,8 @@ impl Desk {
                 .child(spacer())
                 .child(label(keys, 11., MUTED)),
         )
+        .when_some(state.picker.as_ref(), |body, picker| {
+            body.child(lists(picker, state, cx))
+        })
     }
 }

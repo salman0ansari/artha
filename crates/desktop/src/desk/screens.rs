@@ -12,6 +12,9 @@ use artha_domain::validate_date;
 use gpui::{Context, KeyDownEvent};
 use std::sync::{Arc, Weak};
 
+mod lists;
+pub use lists::{LIST_PAGE, ListPicker};
+
 pub const LIMIT: usize = 1_000;
 const QUERY_LEN: usize = 512;
 const DATE_LEN: usize = 10;
@@ -40,6 +43,9 @@ pub enum Command {
     Edit(Focus),
     Example(&'static str),
     Watch(bool),
+    Lists,
+    PickList(usize),
+    ListPage(usize),
     Run,
     Select(usize),
     Chart,
@@ -115,7 +121,8 @@ pub struct Hit {
 pub struct Report {
     pub expression: String,
     pub through: String,
-    pub watch: bool,
+    pub list: Option<String>,
+    pub members: usize,
     pub scanned: usize,
     pub matches: usize,
     pub hits: Vec<Hit>,
@@ -125,7 +132,7 @@ pub struct Request {
     formula: ScreenQuery,
     expression: String,
     through: String,
-    watch: bool,
+    list: Option<String>,
     ticket: Weak<()>,
 }
 
@@ -143,12 +150,12 @@ impl Request {
         let mut report = Report {
             expression: self.expression,
             through: self.through,
-            watch: self.watch,
+            list: self.list,
             ..Default::default()
         };
         let cutoff = (!report.through.is_empty()).then_some(report.through.as_str());
         let filter = ScreenFilter::default();
-        db.for_each_scoped_history(cutoff, self.watch.then_some(WATCH), |history| {
+        let visit = |history: &[artha_domain::Bar]| {
             active()?;
             report.scanned += 1;
             if let Some(row) = screen_query(history, &filter, &self.formula)?.pop() {
@@ -161,7 +168,13 @@ impl Request {
                 }
             }
             Ok(())
-        })?;
+        };
+        if let Some(name) = report.list.as_deref() {
+            report.members = db.for_each_watchlist_history(cutoff, name, visit)?;
+        } else {
+            db.for_each_history_through(cutoff, visit)?;
+        }
+        active()?;
         Ok(report)
     }
 }
@@ -171,6 +184,8 @@ pub struct Screens {
     pub query: Editor,
     pub date: Editor,
     pub watch: bool,
+    pub list_name: String,
+    pub picker: Option<ListPicker>,
     pub focus: Focus,
     pub at: usize,
     pub result: Option<Report>,
@@ -182,7 +197,10 @@ pub struct Screens {
 
 impl Screens {
     pub fn new() -> Self {
-        let mut state = Self::default();
+        let mut state = Self {
+            list_name: WATCH.to_owned(),
+            ..Self::default()
+        };
         state.example(EXAMPLES[0]);
         state
     }
@@ -208,8 +226,20 @@ impl Screens {
             && self.result.as_ref().is_some_and(|r| {
                 r.expression == self.query.text
                     && r.through == self.date.text
-                    && r.watch == self.watch
+                    && r.list.as_deref() == self.scope()
             })
+    }
+
+    pub fn scope(&self) -> Option<&str> {
+        self.watch.then_some(self.list_name.as_str())
+    }
+
+    fn scope_changed(&mut self, watch: bool) {
+        self.watch = watch;
+        self.invalidate();
+        if self.focus == Focus::Results {
+            self.edit(Focus::Query);
+        }
     }
 
     pub fn chosen(&self) -> Option<&Hit> {
@@ -259,7 +289,7 @@ impl Screens {
     }
 
     fn begin(&mut self) -> Option<Request> {
-        if self.busy() || self.query.rejected || self.date.rejected {
+        if self.busy() || self.picker.is_some() || self.query.rejected || self.date.rejected {
             return None;
         }
         self.invalidate();
@@ -278,12 +308,13 @@ impl Screens {
             self.edit(Focus::Date);
             return None;
         }
+        let list = self.scope().map(str::to_owned);
         let ticket = self.pending.insert(Arc::new(()));
         Some(Request {
             formula,
             expression: self.query.text.clone(),
             through: self.date.text.clone(),
-            watch: self.watch,
+            list,
             ticket: Arc::downgrade(ticket),
         })
     }
@@ -311,7 +342,12 @@ impl Screens {
             Err(err) => {
                 self.edit(Focus::Query);
                 self.error = Some(if self.watch && err.to_string() == "unknown watchlist" {
-                    "No Default watchlist yet. Press Space on a Desk symbol to add it.".into()
+                    if self.list_name == WATCH {
+                        "No Default watchlist yet. Press Space on a Desk symbol to add it.".into()
+                    } else {
+                        "This watchlist no longer exists. Choose another list or All symbols."
+                            .into()
+                    }
                 } else {
                     format!("Cannot run screen: {err:#}")
                 })
@@ -336,6 +372,11 @@ impl Desk {
             }
             return;
         };
+        if state.picker.is_some() {
+            state.picker_action(command);
+            cx.notify();
+            return;
+        }
         match command {
             Command::Close => self.controls.screens = None,
             _ if state.busy() => return,
@@ -344,12 +385,9 @@ impl Desk {
                 if state.watch == watch {
                     return;
                 }
-                state.watch = watch;
-                state.invalidate();
-                if state.focus == Focus::Results {
-                    state.edit(Focus::Query);
-                }
+                state.scope_changed(watch);
             }
+            Command::Lists => self.open_screen_lists(cx),
             Command::Example(expression) => state.example(expression),
             Command::Select(index) => state.select(index),
             Command::Chart => {
@@ -379,7 +417,7 @@ impl Desk {
                     }
                 }
             }
-            Command::Open => return,
+            Command::Open | Command::PickList(_) | Command::ListPage(_) => return,
         }
         cx.notify();
     }
@@ -391,11 +429,20 @@ impl Desk {
         let key = &event.keystroke;
         let cmd = key.modifiers.control || key.modifiers.platform;
         let k = key.key.as_str();
+        if let Some(picker) = &mut state.picker {
+            if let Some(command) = picker.key(event, cx) {
+                state.picker_action(command);
+            }
+            cx.notify();
+            return;
+        }
         let page = page_size(height);
         let command = match (cmd, k) {
+            (false, "escape") if event.is_held => return,
             (false, "escape") => Command::Close,
             _ if state.busy() => return,
             (_, "enter") | (true, "space") if event.is_held => return,
+            (true, "p") if !event.is_held => Command::Lists,
             (true, "space") => Command::Watch(!state.watch),
             (false, "tab") => {
                 state.cycle(key.modifiers.shift);

@@ -248,3 +248,185 @@ fn existing_worker_separates_demo_and_read_only_local_scopes() -> Result<()> {
     assert_eq!(fs::read_dir(dir.path())?.count(), 1);
     Ok(())
 }
+
+#[test]
+fn named_lists_keep_exact_scope_when_members_have_no_eligible_prices() -> Result<()> {
+    let db = Database::memory()?;
+    db.import_csv(
+        format!(
+            "{CSV_HEADER}\nNSE:ALPHA,2025-01-01,10,10,10,10,0,test\n\
+             NSE:BETA,2025-01-02,12,12,12,12,1,test\n"
+        )
+        .as_bytes(),
+    )?;
+    for (list, key) in [
+        ("Focus", "NSE:BETA"),
+        ("focus", "NSE:ALPHA"),
+        ("focus", "NSE:EMPTY"),
+        ("Empty", "NSE:ALPHA"),
+        (WATCH, "NSE:BETA"),
+    ] {
+        db.watch_add(list, key)?;
+    }
+    db.watch_remove("Empty", "NSE:ALPHA")?;
+    let mut s = Screens::new();
+    s.example("volume >= 0");
+    s.date.change(Some("2025-01-01"), false, DATE_LEN);
+    let pick = |s: &mut Screens, name: &str| -> Result<()> {
+        let ticket = s.start_lists().unwrap();
+        assert!(s.begin().is_none());
+        s.finish_lists(&ticket, db.watchlists());
+        let p = s.picker.as_ref().unwrap();
+        let at = (0..p.match_count())
+            .find(|i| p.name(*i) == Some(name))
+            .unwrap();
+        s.picker_action(Command::PickList(at));
+        assert_eq!(s.scope(), Some(name));
+        assert!(!s.busy() && !s.current() && s.chosen().is_none());
+        execute(s, &db);
+        assert!(s.current());
+        let report = s.result.as_ref().unwrap();
+        assert_eq!(report.list.as_deref(), Some(name));
+        assert_eq!(report.through, "2025-01-01");
+        Ok(())
+    };
+    let counts = |s: &Screens| {
+        let r = s.result.as_ref().unwrap();
+        (r.members, r.scanned, r.matches)
+    };
+    pick(&mut s, "focus")?;
+    assert_eq!(counts(&s), (2, 1, 1));
+    assert_eq!(s.chosen().unwrap().row.instrument, "NSE:ALPHA");
+    pick(&mut s, "Focus")?;
+    assert_eq!(counts(&s), (1, 0, 0));
+    pick(&mut s, "Empty")?;
+    assert_eq!(counts(&s), (0, 0, 0));
+    // A list that disappears before Run must not fall back to Default or All.
+    let ticket = s.start_lists().unwrap();
+    s.finish_lists(&ticket, Ok(vec!["Removed".into()]));
+    s.picker_action(Command::PickList(0));
+    execute(&mut s, &db);
+    assert!(s.problem().unwrap().contains("no longer exists"));
+    assert_eq!(s.scope(), Some("Removed"));
+    assert_eq!(s.result.as_ref().unwrap().list.as_deref(), Some("Empty"));
+    assert!(!s.current());
+    s.scope_changed(false);
+    execute(&mut s, &db);
+    assert_eq!(s.scope(), None);
+    assert_eq!(s.result.as_ref().unwrap().matches, 1);
+    s.scope_changed(true);
+    assert_eq!(s.scope(), Some("Removed"));
+    assert!(!s.current());
+    Ok(())
+}
+
+#[test]
+fn list_picker_discards_cancelled_or_late_replies_and_preserves_results() -> Result<()> {
+    let db = Database::memory()?;
+    db.load_demo()?;
+    let mut s = Screens::new();
+    execute(&mut s, &db);
+    s.select(2);
+    let old = s.start_lists().unwrap();
+    assert!(s.start_lists().is_none());
+    s.picker_action(Command::PickList(0));
+    assert!(s.picker.is_some());
+    s.picker_action(Command::Close);
+    assert_eq!(old.strong_count(), 0);
+    let active = s.start_lists().unwrap();
+    s.finish_lists(&old, Ok(vec!["Old".into()]));
+    assert_eq!(s.picker.as_ref().unwrap().match_count(), 0);
+    s.finish_lists(&active, Err(anyhow::anyhow!("fixture error")));
+    s.finish_lists(&active, Ok(vec!["Later".into()]));
+    assert!(
+        s.picker
+            .as_ref()
+            .unwrap()
+            .message()
+            .unwrap()
+            .contains("fixture error")
+    );
+    s.picker_action(Command::Close);
+    assert!(s.current());
+    assert_eq!((s.focus, s.at), (Focus::Results, 2));
+    assert!(s.chosen().is_some());
+    let req = s.begin().unwrap();
+    assert!(s.start_lists().is_none());
+    let ticket = req.ticket.clone();
+    s.finish(&ticket, req.run(&db));
+    assert!(s.current());
+    Ok(())
+}
+
+#[test]
+fn list_navigation_does_not_commit_until_an_explicit_choice() {
+    let mut s = Screens::new();
+    let ticket = s.start_lists().unwrap();
+    let mut names: Vec<String> = (0..20).map(|i| format!("List {i:02}")).collect();
+    names.extend(["MÉTAL".into(), "Nifty Banks".into()]);
+    s.finish_lists(&ticket, Ok(names));
+    s.picker_action(Command::ListPage(usize::MAX));
+    assert_eq!(s.picker.as_ref().unwrap().at, 21);
+    s.picker_action(Command::ListPage(LIST_PAGE));
+    assert_eq!(s.picker.as_ref().unwrap().at, LIST_PAGE);
+    assert!(s.scope().is_none());
+    let picker = s.picker.as_mut().unwrap();
+    picker.input("mét");
+    assert_eq!(picker.name(picker.at), Some("MÉTAL"));
+    picker.input("\n");
+    s.picker_action(Command::PickList(0));
+    assert!(s.scope().is_none());
+    s.picker_action(Command::Close);
+    let ticket = s.start_lists().unwrap();
+    s.finish_lists(&ticket, Ok(vec![" Other ".into()]));
+    s.picker_action(Command::PickList(0));
+    assert!(s.scope().is_none());
+    assert!(
+        s.picker
+            .as_ref()
+            .unwrap()
+            .message()
+            .unwrap()
+            .contains("invalid name")
+    );
+    s.picker_action(Command::Close);
+    let ticket = s.start_lists().unwrap();
+    s.picker.as_mut().unwrap().input("oth");
+    s.picker_action(Command::PickList(0));
+    assert!(s.scope().is_none());
+    s.finish_lists(&ticket, Ok(vec!["Default".into(), "Other".into()]));
+    assert_eq!(s.picker.as_ref().unwrap().name(0), Some("Other"));
+    s.picker.as_mut().unwrap().input("absent");
+    s.picker_action(Command::PickList(0));
+    assert!(s.scope().is_none());
+}
+
+#[test]
+fn list_inventory_uses_only_the_requested_read_only_workspace() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("lists.db");
+    let worker = crate::store::spawn(Some(path.clone()))?;
+    let lists = |demo| -> Result<Vec<String>> {
+        let mut s = Screens::new();
+        let ticket = s.start_lists().unwrap();
+        let (tx, mut rx) = oneshot::channel();
+        worker.send(Job::ScreenLists(demo, ticket, tx)).unwrap();
+        for _ in 0..500 {
+            if let Some(result) = rx.try_recv()? {
+                return result;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        anyhow::bail!("worker timeout")
+    };
+    assert!(lists(false).is_err());
+    assert!(lists(true)?.is_empty());
+    assert!(!path.exists());
+    Database::open(&path)?.watch_add("Local", "NSE:ALPHA")?;
+    let before = fs::read(&path)?;
+    assert_eq!(lists(false)?, ["Local"]);
+    assert!(lists(true)?.is_empty());
+    assert_eq!(fs::read(&path)?, before);
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    Ok(())
+}

@@ -38,7 +38,7 @@ sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype6-dev libxkbcom
 cargo run --locked -p artha-desktop -- --demo
 ```
 
-In **[Market → Screens](crates/desktop/README.md#screen-local-stocks)** (Ctrl/Cmd+J), run `close > sma20` through `2025-02-01` to see which demo stocks closed above their 20-session average. The screen uses stored prices, not live quotes.
+In **[Market → Screens](crates/desktop/README.md#screen-local-stocks)** (Ctrl/Cmd+J), run `close > sma20` through `2025-02-01` to see which demo stocks closed above their 20-session average. In a local workspace, **Ctrl/Cmd+P** lets you screen any named watchlist. The screen uses stored prices and current membership, not live quotes or historical membership.
 
 ## Desktop preview
 

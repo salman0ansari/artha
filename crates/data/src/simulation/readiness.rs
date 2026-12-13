@@ -1,13 +1,13 @@
 //! One-symbol, read-only inspection. No prices, source labels or signals leave
 //! this module. In particular, never return bars to bypass simulation_history.
 use super::{Database, checked_bar, restricted};
-use crate::{check_existing_file, check_filename, demo};
+use crate::{demo, read_only_workspace};
 use anyhow::{Context, Result, ensure};
 use artha_domain::{normalize_instrument, validate_date};
 use chrono::{Datelike, NaiveDate};
-use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use rusqlite::TransactionBehavior;
 use serde::Serialize;
-use std::{fs::File, io::Read, path::Path, time::Duration};
+use std::path::Path;
 
 pub enum ReplayInput<'a> {
     Demo,
@@ -174,34 +174,4 @@ fn has_weekday(start: NaiveDate, end_exclusive: NaiveDate) -> bool {
         .take(3)
         .take_while(|day| *day < end_exclusive)
         .any(|day| day.weekday().number_from_monday() <= 5)
-}
-
-fn read_only_workspace(path: &Path) -> Result<Connection> {
-    check_filename(path)?;
-    check_existing_file(path).context("expected an existing historical workspace")?;
-    // Even a read-only SQLite connection can create WAL sidecars. Reject WAL
-    // before opening; immutable mode could ignore newer provenance in the WAL.
-    let mut header = [0; 20];
-    File::open(path)?
-        .read_exact(&mut header)
-        .context("empty or truncated historical workspace")?;
-    ensure!(
-        header[..16] == *b"SQLite format 3\0",
-        "not a SQLite workspace"
-    );
-    ensure!(
-        header[18..20] == [1, 1],
-        "read-only inspection requires a rollback-journal workspace, not WAL"
-    );
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
-        | OpenFlags::SQLITE_OPEN_NO_MUTEX
-        | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-    let db = Connection::open_with_flags(path, flags)?;
-    db.busy_timeout(Duration::from_secs(4))?;
-    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")?;
-    ensure!(
-        db.is_readonly(rusqlite::MAIN_DB)?,
-        "expected a read-only workspace"
-    );
-    Ok(db)
 }

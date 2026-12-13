@@ -321,3 +321,71 @@ fn files_are_private_and_symlinks_are_rejected() -> Result<()> {
     assert!(Database::open(workspace).is_err());
     Ok(())
 }
+
+#[test]
+fn cutoff_precedes_decoding_and_exposes_no_write_path() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("research.sqlite3");
+    Database::open(&path)?.import_csv(csv(ROW).as_bytes())?;
+    // A future damaged date would fail checked_bar if it reached the visitor.
+    rusqlite::Connection::open(&path)?.execute(
+        "INSERT INTO bars VALUES ('NSE:ALPHA','2025-02-30',10,10,10,10,10)",
+        [],
+    )?;
+    let before = fs::read(&path)?;
+    let db = Database::open_read_only(&path)?;
+    assert!(db.watch_add("never created", "NSE:ALPHA").is_err());
+    let mut visits = 0;
+    db.for_each_history_through(Some("2025-01-03"), |history| {
+        assert_eq!(history, [sample()]);
+        visits += 1;
+        Ok(())
+    })?;
+    assert_eq!(visits, 1);
+    db.for_each_history_through(Some("2025-01-02"), |_| panic!("future rows visited"))?;
+    for date in ["2025-02-29", "2025-03-01"] {
+        let err = db.for_each_history_through(Some(date), |_| panic!("bad date"));
+        assert!(err.unwrap_err().to_string().contains("YYYY-MM-DD"));
+    }
+    assert!(db.for_each_history(|_| Ok(())).is_err());
+    assert_eq!(fs::read(&path)?, before);
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn dated_scan_visits_one_group_at_a_time_in_one_snapshot() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("snapshots.sqlite3");
+    let mut rows = Vec::new();
+    for i in (0..128).rev() {
+        let row = ROW.replace("ALPHA", &format!("STOCK{i:03}"));
+        rows.push(row.replace("01-03", "01-06"));
+        rows.push(row.clone());
+        rows.push(row.replace("01-03", "01-02"));
+    }
+    Database::open(&path)?.import_csv(csv(&rows.join("\n")).as_bytes())?;
+    rusqlite::Connection::open(&path)?.pragma_update(None, "journal_mode", "WAL")?;
+    // Dated file screens reject WAL before opening any sidecars. The same
+    // scan on a normal connection lets us commit during the callback.
+    assert!(Database::open_read_only(&path).is_err());
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    let reader = Database::open(&path)?;
+    let writer = Database::open(&path)?;
+    let mut visited = 0;
+    reader.for_each_history_through(Some("2025-01-03"), |bars| {
+        assert_eq!(bars.len(), 2);
+        assert_eq!(bars[0].date, "2025-01-02");
+        assert_eq!(bars[1].date, "2025-01-03");
+        assert_eq!(bars[0].instrument, format!("NSE:STOCK{visited:03}"));
+        assert_eq!(bars[0].instrument, bars[1].instrument);
+        if visited == 0 {
+            writer.import_csv(csv(&ROW.replace("ALPHA", "ZZZ")).as_bytes())?;
+        }
+        visited += 1;
+        Ok(())
+    })?;
+    assert_eq!(visited, 128);
+    assert_eq!(reader.instruments()?.len(), 129);
+    Ok(())
+}

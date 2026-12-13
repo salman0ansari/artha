@@ -12,7 +12,7 @@ use rusqlite::{Connection, OpenFlags, Params, Row, Transaction, TransactionBehav
 use serde::Serialize;
 use std::{
     env,
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::Read,
     path::{Path, PathBuf},
     time::Duration,
@@ -69,6 +69,36 @@ fn check_existing_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn read_only_workspace(path: &Path) -> Result<Connection> {
+    check_filename(path)?;
+    check_existing_file(path).context("expected an existing historical workspace")?;
+    // Even a read-only SQLite connection can create WAL sidecars. Reject WAL
+    // before opening; immutable mode could ignore newer provenance in the WAL.
+    let mut header = [0; 20];
+    File::open(path)?
+        .read_exact(&mut header)
+        .context("empty or truncated historical workspace")?;
+    ensure!(
+        header[..16] == *b"SQLite format 3\0",
+        "not a SQLite workspace"
+    );
+    ensure!(
+        header[18..20] == [1, 1],
+        "read-only inspection requires a rollback-journal workspace, not WAL"
+    );
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    let db = Connection::open_with_flags(path, flags)?;
+    db.busy_timeout(Duration::from_secs(4))?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")?;
+    ensure!(
+        db.is_readonly(rusqlite::MAIN_DB)?,
+        "expected a read-only workspace"
+    );
+    Ok(db)
+}
+
 impl Database {
     /// A real file, never a URI or a silent in-memory fallback. No permissions
     /// of pre-existing files or directories are changed.
@@ -99,6 +129,19 @@ impl Database {
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
             | OpenFlags::SQLITE_OPEN_NOFOLLOW;
         Self::initialize(Connection::open_with_flags(path, flags)?)
+    }
+
+    /// Open an existing rollback-journal workspace for inspection. Unlike
+    /// `open`, this never creates or initializes a missing or empty database.
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
+        let mut db = read_only_workspace(path.as_ref())?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        ensure!(
+            !Self::needs_schema(&tx)?,
+            "uninitialized historical workspace"
+        );
+        tx.commit()?;
+        Ok(Self { db })
     }
 
     pub fn memory() -> Result<Self> {
@@ -327,15 +370,29 @@ impl Database {
     /// Visit nonempty histories in instrument order, each oldest first.
     /// One SQLite snapshot, one ordered scan, at most one history plus one
     /// lookahead bar buffered. Keep the callback short and read-only.
-    pub fn for_each_history(&self, mut visit: impl FnMut(&[Bar]) -> Result<()>) -> Result<()> {
+    pub fn for_each_history(&self, visit: impl FnMut(&[Bar]) -> Result<()>) -> Result<()> {
+        self.for_each_history_through(None, visit)
+    }
+
+    /// Like `for_each_history`, optionally restricted to observations dated
+    /// on or before the cutoff. Exclude future rows before decoding prices;
+    /// a symbol without a qualifying observation does not visit the callback.
+    pub fn for_each_history_through(
+        &self,
+        cutoff: Option<&str>,
+        mut visit: impl FnMut(&[Bar]) -> Result<()>,
+    ) -> Result<()> {
+        if let Some(date) = cutoff {
+            validate_date(date)?;
+        }
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Deferred)?;
         {
             let mut stmt = tx.prepare(
                 "SELECT instrument,date,open_paise,high_paise,low_paise,close_paise,volume
-                 FROM bars ORDER BY instrument,date",
+                 FROM bars WHERE ?1 IS NULL OR date <= ?1 ORDER BY instrument,date",
             )?;
             let mut history: Vec<Bar> = Vec::new();
-            for row in stmt.query_and_then([], checked_bar)? {
+            for row in stmt.query_and_then([cutoff], checked_bar)? {
                 let bar = row?;
                 if history
                     .last()

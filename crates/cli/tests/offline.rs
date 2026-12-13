@@ -393,3 +393,125 @@ fn live_quotes_are_opt_in_and_never_use_the_offline_demo_or_database() {
     }
     assert!(!db.exists());
 }
+
+#[test]
+fn dated_screen_uses_each_symbols_actual_close_and_excludes_reversals() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("dated prices.sqlite3");
+    let earlier = "NSE:ALPHA,2025-01-02,10,10,10,10,1,fixture
+NSE:ALPHA,2025-01-03,12,12,12,12,200,fixture
+NSE:BETA,2025-01-02,15,15,15,15,100,fixture";
+    let later = "NSE:ALPHA,2025-01-06,2,2,2,2,1,fixture
+NSE:BETA,2025-01-06,100,100,100,100,1000,fixture
+NSE:NEW,2025-01-06,50,50,50,50,50,fixture";
+    let import = |body| {
+        let csv = format!("{}\n{body}\n", artha_data::CSV_HEADER);
+        artha_data::Database::open(&db)
+            .unwrap()
+            .import_csv(csv.as_bytes())
+            .unwrap();
+    };
+    import(earlier);
+    let through_friday = ["--json", "screen", "--as-of", "2025-01-03"];
+    let before = ok(artha(&db, &through_friday));
+    import(later);
+    let frozen = fs::read(&db).unwrap();
+    let result = ok(artha(&db, &through_friday));
+    assert_eq!(before, result);
+    assert_eq!(
+        result,
+        ok(artha(&db, &["screen", "--as-of", "2025-01-05", "--json"]))
+    );
+    let report: serde_json::Value = serde_json::from_str(&result).unwrap();
+    let rows = report["data"].as_array().unwrap();
+    assert_eq!(report["synthetic_demo"], false);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["instrument"], "NSE:ALPHA");
+    assert_eq!(rows[0]["latest"]["date"], "2025-01-03");
+    assert_eq!(rows[0]["latest"]["return_1_pct"], 20.0);
+    assert_eq!(rows[1]["instrument"], "NSE:BETA");
+    assert_eq!(rows[1]["latest"]["date"], "2025-01-02");
+    assert!(rows[1]["latest"]["return_1_pct"].is_null());
+
+    let filter = [
+        "--query",
+        "close >= 12 AND return1_pct > 0",
+        "--min-volume",
+        "200",
+    ];
+    let as_of = json(artha(&db, &[&through_friday[..], &filter].concat()));
+    assert_eq!(as_of["data"], serde_json::json!([rows[0]]));
+    assert_eq!(
+        ok(artha(&db, &["screen", "--as-of", "2025-01-05"])),
+        "Stored trading dates through 2025-01-05 · research only\n\
+         NSE:ALPHA  2025-01-03  close 12.00 INR  volume 200\n\
+         NSE:BETA  2025-01-02  close 15.00 INR  volume 100\n"
+    );
+    assert_eq!(fs::read(&db).unwrap(), frozen);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    // Without the cutoff, the same filters still use the latest sessions.
+    let latest = [&["screen"][..], &filter].concat();
+    assert_eq!(
+        ok(artha(&db, &latest)),
+        "NSE:BETA  2025-01-06  close 100.00 INR  volume 1000\n"
+    );
+    let default = ok(artha(&db, &[&latest[..], &["--json"]].concat()));
+    let all = ok(artha(
+        &db,
+        &[&latest[..], &["--as-of", "9999-12-31", "--json"]].concat(),
+    ));
+    assert_eq!(default, all);
+}
+
+#[test]
+fn dated_screen_validates_empty_inputs_and_never_initializes_a_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("not-created/prices.sqlite3");
+    for date in ["2025-02-29", "2025-1-01", "0000-01-01", "2025-01-01' OR 1"] {
+        let rejected = artha(&missing, &["--json", "screen", "--as-of", date]);
+        assert!(!rejected.status.success());
+        assert!(rejected.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("YYYY-MM-DD"));
+    }
+    let args = ["--json", "screen", "--as-of", "2025-01-01"];
+    let no_file = artha(&missing, &args);
+    assert!(!no_file.status.success());
+    assert!(String::from_utf8_lossy(&no_file.stderr).contains("existing historical workspace"));
+    let empty = dir.path().join("empty.sqlite3");
+    fs::write(&empty, []).unwrap();
+    assert!(!artha(&empty, &args).status.success());
+    assert_eq!(fs::metadata(&empty).unwrap().len(), 0);
+    drop(artha_data::Database::open(&empty).unwrap());
+    assert_eq!(json(artha(&empty, &args))["data"], serde_json::json!([]));
+    for invalid in [&["--query", "script()"][..], &["--min-rsi", "101"]] {
+        assert!(
+            !artha(&empty, &[&args[..], invalid].concat())
+                .status
+                .success()
+        );
+    }
+    let demo = [&["--demo"][..], &args].concat();
+    assert_eq!(
+        json(artha(&missing, &demo)),
+        serde_json::json!({"synthetic_demo": true, "data": []})
+    );
+    // A later close cannot complete an earlier indicator's warm-up.
+    let sma = |date| {
+        json(artha(
+            &missing,
+            &[
+                "--demo",
+                "screen",
+                "--json",
+                "--as-of",
+                date,
+                "--query",
+                "close != sma20",
+            ],
+        ))
+    };
+    assert_eq!(sma("2025-01-30")["data"], serde_json::json!([]));
+    assert!(!sma("2025-01-31")["data"].as_array().unwrap().is_empty());
+    assert!(!missing.parent().unwrap().exists());
+}

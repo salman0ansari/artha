@@ -111,6 +111,11 @@ pub enum Job {
         crate::lab::Source,
         oneshot::Sender<Result<artha_analytics::strategies::RecipeBundle>>,
     ),
+    CheckHistory(
+        bool,
+        Box<crate::lab::Experiment>,
+        oneshot::Sender<Result<crate::lab::History>>,
+    ),
     Evaluate(
         bool,
         Box<crate::lab::Experiment>,
@@ -160,6 +165,17 @@ pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
                     }
                     Job::Recipes(demo, source, reply) => {
                         let _ = reply.send(source.read(demo));
+                    }
+                    Job::CheckHistory(demo, experiment, reply) => {
+                        // Never open or initialize a writable database for inspection.
+                        let result = if demo {
+                            experiment.inspect(artha_data::ReplayInput::Demo)
+                        } else {
+                            workspace_path(&path).and_then(|file| {
+                                experiment.inspect(artha_data::ReplayInput::Workspace(&file))
+                            })
+                        };
+                        let _ = reply.send(result);
                     }
                     Job::Evaluate(demo, experiment, reply) => {
                         let result =

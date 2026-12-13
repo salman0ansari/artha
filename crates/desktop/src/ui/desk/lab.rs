@@ -413,7 +413,13 @@ impl Desk {
         {
             bundles::preview(lab, library, width - left, self.error.as_deref(), cx)
         } else {
-            let (title, detail, ink) = if self.loading {
+            let (title, detail, ink) = if self.loading && recipes {
+                (
+                    "Reading recipe inputs",
+                    "Checking the selected history and permissions.",
+                    MUTED,
+                )
+            } else if self.loading {
                 (
                     "Replaying history",
                     "Verifying data eligibility and applying the selected costs.",

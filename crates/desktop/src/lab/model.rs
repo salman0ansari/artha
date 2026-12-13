@@ -250,6 +250,7 @@ impl Form {
     }
 }
 
+#[derive(PartialEq)]
 pub struct Experiment {
     pub symbol: String,
     pub from: Option<String>,

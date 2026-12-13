@@ -3,6 +3,7 @@
 pub mod basket;
 mod bundles;
 pub mod forward;
+mod history;
 mod model;
 mod report;
 mod spot;
@@ -10,6 +11,7 @@ use crate::{Action, Desk, Job, Presets, workspace::Pane};
 use artha_analytics::strategies::Strategy;
 pub use bundles::{Library, Source};
 use gpui::{Context, KeyDownEvent, ScrollHandle};
+pub use history::{History, HistoryStatus};
 pub use model::{Experiment, Form, Outcome, title};
 pub use report::{Ledger, Unit};
 pub use spot::Request as SpotRequest;
@@ -32,6 +34,7 @@ pub enum Command {
     PreviewPath,
     CancelPath,
     Review,
+    CheckHistory,
     Builtins(bool),
     Strategy(usize),
     Symbol(bool),
@@ -55,6 +58,7 @@ pub struct Lab {
     pub scroll: ScrollHandle,
     pub replace: bool,
     pub outcome: Option<Arc<Outcome>>,
+    history: Option<History>,
     pub cursor: usize,
     pub hover: Option<usize>,
     pub daily: bool,
@@ -78,6 +82,7 @@ impl Lab {
             scroll: ScrollHandle::new(),
             replace: false,
             outcome: None,
+            history: None,
             cursor: 0,
             hover: None,
             daily: false,
@@ -91,6 +96,7 @@ impl Lab {
 
     pub fn clear(&mut self) {
         self.outcome = None;
+        self.history = None;
         if let Some(state) = &mut self.forward {
             state.study = None;
             state.selected = 0;
@@ -329,6 +335,7 @@ impl Desk {
             }
             Command::CancelPath => lab.path = None,
             Command::Review => lab.clear(),
+            Command::CheckHistory => self.check_recipe_history(cx),
             Command::Builtins(copy) => lab.unload(copy),
             Command::Strategy(index) => {
                 if lab.basket.is_some() || lab.forward.is_some() {
@@ -506,6 +513,9 @@ impl Desk {
                 lab.replace = false;
                 cx.notify();
                 return;
+            }
+            (false, "h") if !e.is_held && lab.library.is_some() && lab.outcome.is_none() => {
+                Command::CheckHistory
             }
             (false, "up") => Command::Strategy(lab.selected.saturating_sub(1)),
             (false, "down") => Command::Strategy((lab.selected + 1).min(lab.models.len() - 1)),

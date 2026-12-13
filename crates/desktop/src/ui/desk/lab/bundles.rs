@@ -1,5 +1,5 @@
 use super::*;
-use crate::lab::Library;
+use crate::lab::{HistoryStatus, Library};
 
 pub(super) const PAGE: usize = 6;
 
@@ -240,6 +240,41 @@ fn definitions(lab: &Lab, library: &Library, compact: bool, cx: &Context<Desk>) 
     group
 }
 
+fn history(lab: &Lab, cx: &Context<Desk>) -> Div {
+    let mut content = col().flex_1().min_w_0();
+    if let Some(check) = lab.recipe_history() {
+        let color = match check.status {
+            HistoryStatus::Enough => UP,
+            HistoryStatus::ResearchOnly => DOWN,
+            HistoryStatus::Partial | HistoryStatus::Short => COPPER,
+        };
+        content = content
+            .child(paragraph(&check.headline, color).font_weight(FontWeight::SEMIBOLD))
+            .child(paragraph(&check.detail, MUTED));
+    } else {
+        content = content.child(paragraph(
+            "Check whether these dates include enough daily bars. No simulation runs.",
+            MUTED,
+        ));
+    }
+    row()
+        .px_3()
+        .py_2()
+        .gap_3()
+        .flex_none()
+        .bg(rgb(PANEL))
+        .border_b_1()
+        .border_color(rgb(EDGE))
+        .child(content)
+        .child(button(
+            "recipe-history",
+            "Check history   H",
+            Action::Lab(LabCommand::CheckHistory),
+            Tone::Secondary,
+            cx,
+        ))
+}
+
 pub(super) fn preview(
     lab: &Lab,
     library: &Library,
@@ -348,6 +383,7 @@ pub(super) fn preview(
             s.child(paragraph(issue, DOWN).px_3().py_2().flex_none())
         })
         .child(details)
+        .child(history(lab, cx))
         .when(!library.trials.is_empty(), |s| {
             s.child(trials(lab, library, width < 820., cx))
         })

@@ -65,6 +65,7 @@ With Strategy Lab open, press **Ctrl/Cmd+O**. In demo this opens the [bundled sy
 
 - Version 1 accepts 1–64 recipes in a regular JSON file up to 64 KiB. Each recipe provides an ID, label, built-in strategy and optional simulation settings. An omitted config uses the simulator defaults. File cash is integer **paise**; the preview displays INR. Paths, scripts and unknown fields are not valid recipe options.
 - Review the algorithm, sizing and fees. Use ↑/↓ or a row to select another recipe without running it. Only **Test recipe** or **Ctrl/Cmd+Enter** tests the selected row. A plain Enter in the preview never runs it. The historical eligibility check is the same as for built-ins.
+- In the preview, **Check history** or **H** (outside a field) counts observed daily bars for the selected recipe and dates. It shows the shortfall, a missing next open, partial coverage or a whole-symbol research restriction. This read-only check never starts a simulation, changes the comparison or verifies data rights. Edits and recipe changes clear the check. Testing always rechecks the actual history independently.
 - **Preview** returns from a chart to the comparison of individually tested recipes. Each row uses its own costs and sizing for both the test and benchmark. Changing the ticker, date bounds or observed history clears that comparison. Results live in this Lab session only.
 - **Built-ins** restores the prior editable setup. **Use editable copy** leaves the bundle and keeps just the selected recipe's settings for experimentation. Neither changes your file.
 

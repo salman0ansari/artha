@@ -21,7 +21,9 @@ use std::{
 pub const DEMO_SOURCE: &str = "Synthetic demo";
 pub use coverage::{CoverageStatus, InstrumentCoverage, MAX_COVERAGE_ROWS, MarketCoverage};
 pub use csv::CSV_HEADER;
-pub use simulation::{NSE_UDIFF_RESEARCH_PREFIX, SimulationClose};
+pub use simulation::{
+    NSE_UDIFF_RESEARCH_PREFIX, ObservationSpan, ReplayCoverage, ReplayInput, SimulationClose,
+};
 
 /// Merely resolving the path never writes to disk.
 pub fn default_path() -> Result<PathBuf> {
@@ -46,17 +48,33 @@ pub struct Database {
     db: Connection,
 }
 
+fn check_filename(path: &Path) -> Result<()> {
+    ensure!(
+        path.file_name().is_some()
+            && path != Path::new(":memory:")
+            && !path.as_os_str().as_encoded_bytes().starts_with(b"file:"),
+        "expected a workspace filename"
+    );
+    Ok(())
+}
+
+fn check_existing_file(path: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    ensure!(metadata.is_file(), "expected a regular workspace file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(metadata.nlink() == 1, "workspace must not be hard-linked");
+    }
+    Ok(())
+}
+
 impl Database {
     /// A real file, never a URI or a silent in-memory fallback. No permissions
     /// of pre-existing files or directories are changed.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        ensure!(
-            path.file_name().is_some()
-                && path != Path::new(":memory:")
-                && !path.as_os_str().as_encoded_bytes().starts_with(b"file:"),
-            "expected a workspace filename"
-        );
+        check_filename(path)?;
         let mut options = OpenOptions::new();
         options.create_new(true).write(true);
         let mut dirs = fs::DirBuilder::new();
@@ -73,13 +91,7 @@ impl Database {
         match options.open(path) {
             Ok(_) => (),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                let metadata = fs::symlink_metadata(path)?;
-                ensure!(metadata.is_file(), "expected a regular workspace file");
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::MetadataExt;
-                    ensure!(metadata.nlink() == 1, "workspace must not be hard-linked");
-                }
+                check_existing_file(path)?;
             }
             Err(err) => return Err(err.into()),
         }
@@ -99,6 +111,16 @@ impl Database {
             "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
         )?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if Self::needs_schema(&tx)? {
+            tx.execute_batch(include_str!("schema.sql"))?;
+        }
+        tx.commit()?;
+        Ok(Self { db })
+    }
+
+    // Shared by normal initialization and read-only inspection. Only the
+    // former can initialize an empty database.
+    fn needs_schema(tx: &Transaction<'_>) -> Result<bool> {
         let app: i64 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         match (app, version) {
@@ -108,7 +130,7 @@ impl Database {
                         r.get(0)
                     })?;
                 ensure!(empty, "not an empty or recognized Artha workspace");
-                tx.execute_batch(include_str!("schema.sql"))?;
+                return Ok(true);
             }
             (0x41525448, 1) => {
                 // A version tag alone is not enough to adopt a partial DB.
@@ -132,8 +154,7 @@ impl Database {
             (0x41525448, _) => bail!("unsupported Artha workspace schema version"),
             _ => bail!("not an Artha workspace"),
         }
-        tx.commit()?;
-        Ok(Self { db })
+        Ok(false)
     }
 
     /// Strict CSV; the first row must be CSV_HEADER. Never infers a source.

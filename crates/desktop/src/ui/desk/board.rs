@@ -114,6 +114,13 @@ impl Desk {
             )
             .when(market, |s| {
                 s.child(tiny(
+                    "market-screens",
+                    "Screens",
+                    Action::Screens(crate::desk::screens::Command::Open),
+                    false,
+                    cx,
+                ))
+                .child(tiny(
                     "crypto-board",
                     "Crypto spot",
                     Action::Panel(Some(Panel::Crypto)),

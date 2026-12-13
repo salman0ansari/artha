@@ -28,6 +28,18 @@ impl Plot {
         Self::through(data, data.bars.len(), RANGES[range])
     }
 
+    // Reuse the same bounded worker-side preview for Market and Screens.
+    // 21 plotted closes plus 19 earlier closes seed the first SMA 20.
+    pub fn recent(history: &[Bar]) -> anyhow::Result<Option<Self>> {
+        let history = &history[history.len().saturating_sub(40)..];
+        let data = Snapshot {
+            indicators: artha_analytics::indicators(history)?.into(),
+            bars: history.to_vec().into(),
+            ..Default::default()
+        };
+        Ok(Self::through(&data, history.len(), 20))
+    }
+
     // End is exclusive. Clip prices, volume and the SMA range to the same
     // historical endpoint; retain all earlier warmup observations.
     pub fn through(data: &Snapshot, end: usize, sessions: usize) -> Option<Self> {

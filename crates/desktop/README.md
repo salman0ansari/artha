@@ -13,6 +13,7 @@ From the repository root, run `cargo run --locked -p artha-desktop -- --demo` fo
 | 6 | Research → Options | Select [option observations](../derivatives/README.md), then enter the instrument, risk-free rate and dividend yield. |
 | 7 | Portfolio | Read the existing manual book after explicit confirmation. |
 | 8 | Paper | Read the separate hypothetical book after explicit confirmation. |
+| J | Market → Screens | Screen stored prices across all symbols or the current Default watchlist. |
 | L | Strategy Lab | Use authorized daily history from the local workspace for a hypothetical replay. |
 | T | Strategy Lab → Walk-forward | Compare a fixed equity parameter grid on disjoint future blocks of authorized daily history. |
 | B | Strategy Lab → Basket replay | Select two or more NSE/BSE stocks with matching eligible sessions and an optional benchmark. |
@@ -20,7 +21,7 @@ From the repository root, run `cargo run --locked -p artha-desktop -- --demo` fo
 
 On the local **Desk → Chart**, **Open CSV** or Ctrl/Cmd+O starts the system file picker. If it’s unavailable, type or paste one absolute `.csv` path (including any spaces, without quotes). Press **Enter** to review the filename, then **Ctrl/Cmd+Enter** to import. Backspace edits the reviewed path; Esc cancels either step. Typing and reviewing never open the file. Artha keeps no path history. The same [validation and all-or-nothing import](../../docs/local-workspace.md#csv-contract) apply. Cancelling the system picker does not start manual entry; dropping a price CSV onto the Desk still imports directly.
 
-In Market and Research, **Choose CSV**, Ctrl/Cmd+O or a single dropped CSV selects a read-only source for that panel. It does not import bars. Use local UTF-8 inputs (8 MiB / 50,000 rows maximum). Only the Desk accepts price imports. The selected file is reread on Apply and when returning to a complete panel. Validated filing and calendar inputs are also reread on desk selection or refresh, never when moving the crosshair. Clear the panel source to unlink it. Panel inputs stay in memory; switching between demo and local mode clears them.
+In the file-backed Market and Research panels, **Choose CSV**, Ctrl/Cmd+O or a single dropped CSV selects a read-only source for that panel. It does not import bars. Use local UTF-8 inputs (8 MiB / 50,000 rows maximum). Only the Desk accepts price imports. The selected file is reread on Apply and when returning to a complete panel. Validated filing and calendar inputs are also reread on desk selection or refresh, never when moving the crosshair. Clear the panel source to unlink it. Panel inputs stay in memory; switching between demo and local mode clears them.
 
 - Dates are YYYY-MM-DD at end of day in India. The first local input may start with your chart's instrument or closing date. Check these against the file. Option rates are annual continuously compounded percentages, e.g. `5` means 5%. No rates are assumed for local files.
 - Tab / Shift+Tab selects a field. Type to replace or paste with Ctrl/Cmd+V. Enter applies. Up/down selects the row to inspect; Page Up/Down moves between pages of at most 16 rows. Esc leaves editing, dismisses an error or returns to the Desk.
@@ -88,6 +89,18 @@ On a **1d** series, choose **Replay** or press **R**. The Lab uses the exact ven
 - Local mode waits for **Run**. Supply starting cash in the **quote** asset, a positive lot size in the **base** asset, and quote settlement precision (0–8 decimals, exactly 2 for INR). The cash amount must fit that precision. Review allocation and fees/slippage in basis points. These are user assumptions, not venue rules. No precision is inferred for non-INR quotes.
 - The demo uses synthetic BTC/INR and BTC/USDT markets with hypothetical settings. It never substitutes user data. The fractional engine settles each fill with its configured lot and quote precision. The benchmark uses the same terms. Quantities are base units; costs, cash and equity use the named quote asset. Price and quantity keep up to eight decimal places.
 - The built-in strategy list, editable indicator settings, followable equity/drawdown charts, fill history and daily marks work here too. Stock JSON bundles explicitly use INR and whole shares and cannot be opened in spot replay. No order, broker operation, exchange account or private ledger is involved.
+
+## Screen local stocks
+
+Open **Market → Screens**, press **Ctrl/Cmd+J**, or type **Screens** in the command palette. The Monitor’s **Filter** still finds symbols by name. Screens uses the CLI’s [expression language](../analytics/QUERY.md) against daily NSE/BSE prices instead.
+
+1. Type or paste a comparison, or select an example. **Tab** moves to **Through**. Leave it blank for the latest stored prices or enter an inclusive trading-date cutoff (`YYYY-MM-DD`).
+2. Choose **All symbols** or **Default watchlist** (**Ctrl/Cmd+Space**). Membership is current, not historical. A missing list is an error; an empty list returns zero matches.
+3. Press **Enter** to run. Editing, pasting and choosing examples never launch a scan. **↑/↓**, **PgUp/PgDn** and **Home/End** select a result. **Tab** edits again; **Ctrl/Cmd+Enter** reruns. **Esc** discards the screen, even while the database worker is busy.
+
+Try `close > sma20` through `2025-02-01` in the synthetic demo. Two of four priced symbols match. Both show **31 January**, the last stored session before Saturday. Each symbol uses its own actual observation date; earlier sessions are never filled. Indicators use only bars through the cutoff, including any later corrections to stored history. Symbols without any eligible bars are excluded from the priced count. This is not a historical reconstruction of the market.
+
+The preview ends at the selected observation. **Enter** on a result opens that instrument’s **latest** Desk chart, without the cutoff. Counts cover all matches; the view keeps the first 1,000 in symbol order, with up to 21 observed bars per preview. Local scans open an existing rollback-journal workspace read-only. Nothing is fetched, imported, submitted or saved by Screens.
 
 ## Market movers and event calendar
 

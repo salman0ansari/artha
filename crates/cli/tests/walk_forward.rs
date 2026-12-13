@@ -166,9 +166,12 @@ fn import(db: &Path, restricted: bool) {
 }
 
 fn local(db: &Path) -> Output {
+    local_report(db, &["--json"])
+}
+
+fn local_report(db: &Path, output: &[&str]) -> Output {
     cli(db)
         .args([
-            "--json",
             "lab",
             "walk-forward",
             "NSE:TEST",
@@ -185,6 +188,7 @@ fn local(db: &Path) -> Output {
             "--through",
             "2024-03-11",
         ])
+        .args(output)
         .output()
         .unwrap()
 }
@@ -270,4 +274,66 @@ fn audited_last_close_sell_has_no_fill_even_with_an_extra_unscored_open() {
     assert_eq!(extended["data"]["folds"], r["folds"]);
     assert_eq!(extended["data"]["summary"], r["summary"]);
     assert!(!db.exists());
+}
+
+#[test]
+fn csv_honors_the_local_gate_and_emits_only_completed_folds() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("synthetic.sqlite3");
+    let format = ["--format", "csv"];
+    refused(
+        local_report(&db, &format),
+        "historical workspace does not exist",
+    );
+    assert!(!db.exists());
+    import(&db, false);
+    let before = fs::read(&db).unwrap();
+    let csv = local_report(&db, &format);
+    assert!(csv.status.success(), "{:?}", csv.stderr);
+    let ledger = String::from_utf8(csv.stdout).unwrap();
+    assert!(ledger.starts_with("schema,provenance,instrument,fold,decision_date,"));
+    assert_eq!(ledger.lines().count(), 4);
+    for row in ledger.lines().skip(1) {
+        assert!(row.starts_with("artha.walk_forward.folds.v1,local_history,NSE:TEST,"));
+        assert!(!row.contains("authorized synthetic test"));
+        assert!(!row.contains("2024-03-11")); // one unscored observation
+    }
+    assert_eq!(before, fs::read(&db).unwrap());
+    let restricted = tmp.path().join("restricted.sqlite3");
+    import(&restricted, true);
+    refused(
+        local_report(&restricted, &format),
+        "not available for simulation",
+    );
+}
+
+#[test]
+fn conflicting_or_invalid_modes_and_windows_print_no_csv_header() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("never-open.sqlite3");
+    let base = ["--train", "45", "--validation", "15"];
+    for global_first in [true, false] {
+        let mut command = demo(&db, global_first);
+        command.args(base).args(["--step", "15", "--format", "csv"]);
+        if !global_first {
+            command.arg("--json");
+        }
+        refused(
+            command.output().unwrap(),
+            "--format cannot be combined with --json",
+        );
+    }
+    for (step, format, expected) in [
+        ("14", "csv", "overlapping holdouts"),
+        ("50", "csv", "2..=64"),
+        ("15", "html", "invalid value"),
+    ] {
+        let out = demo(&db, false)
+            .args(base)
+            .args(["--step", step, "--format", format])
+            .output()
+            .unwrap();
+        refused(out, expected);
+    }
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
 }

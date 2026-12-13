@@ -32,6 +32,44 @@ For local data, replace `--demo` with `--db prices.sqlite3` and choose your own 
 4. Fills use whole shares and the next observed open, including adverse price rounding and fees on both legs. An unfilled last-close signal stays in `pending_side`; it is not a fill or completed trade. Open positions are marked at the final close, with no forced sale or hypothetical exit fee. See `ending_shares`, `ending_cash_paise`, `ending_equity_paise`, `trades` and `equity` in each `validation_result` and `buy_and_hold` ledger.
 5. The summary averages independent holdout returns, not a compounded account. Drawdown is the worst **within** any one fold. Fees and slippage are already included in returns. No position or account balance carries from one holdout to another.
 
+## Compare folds in a spreadsheet
+
+Add `--format csv` to print one header and one row per complete holdout, with
+no text banner. The command only writes to stdout. To save a **new** file
+from a POSIX shell, use noclobber so an existing file is not replaced:
+
+```sh
+(
+  set -C
+  target/debug/artha --demo lab walk-forward BSE:900001 \
+    --plugin crates/cli/fixtures/walk-forward.json \
+    --train 45 --validation 15 --step 15 --format csv > folds.csv
+)
+```
+
+Check the exit status before opening the file. A rejected run emits no CSV,
+but the shell may already have created an empty file. For the example above,
+expect three data rows with `selected_id` values `ten`, `ten`, `twenty`.
+The CSV uses the same history checks, ranking and replay as the text report.
+
+**Version 1** uses comma delimiters, CRLF line endings, and
+`schema=artha.walk_forward.folds.v1` on every row. Import dates and IDs as
+text to prevent spreadsheet conversions. Amounts are whole paise, rates
+ending in `_bps` are basis points, returns and drawdowns are percentages,
+and `excess_return_pp` is the model's advantage in percentage points.
+
+| Columns | Meaning |
+| --- | --- |
+| `provenance`, `instrument`, `fold` | `synthetic_demo` or `local_history`, the canonical key and one-based fold number. Local means supplied observations, not verified market data or proof of permission. |
+| `training_first_date`, `decision_date`, `validation_first_date`, `validation_last_date` | Inclusive observed dates. The strategy is selected at the last training close, before the first held-out open. `gap_*` covers intervening training-only sessions; absent gaps have blank dates and zero bars. |
+| `selected_id`, `selected_strategy_json`, `training_ranking_json` | Winner, its exact rule parameters, and all candidates in training rank order with parameters, net ending equity and fills. Training cash does not carry into validation. |
+| `model_*`, `hold_*` | Selected rule and same-cost buy-and-hold reference on the identical validation sessions. First-fill signal and execution dates are blank without a fill. A pending final-close signal has a date and side, not a fill. Otherwise its side is `none` and date is blank. |
+
+No free-form labels, database paths or source descriptions are exported.
+Completed rows contain no later-fold totals or unscored tail data. Use
+`--json` **instead** of `--format` for the full trade and equity histories,
+all training metrics, aggregate summary and any unscored tail.
+
 ## Reconcile a last-close signal by hand
 
 This shorter, deterministic demo ends on a sell signal:

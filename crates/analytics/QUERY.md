@@ -79,3 +79,19 @@ are rejected. No prices, results, paths or credentials are saved.
 Use `--recipe` **instead of** inline filter flags. Choose `--as-of` only
 when running. Without `--demo`, recipe runs require an existing workspace
 and use the same read-only rules as dated screens, even without a cutoff.
+
+## Screen a local watchlist
+
+```sh
+artha --db prices.sqlite3 screen --watchlist focus --min-volume 10000
+artha --db prices.sqlite3 --json screen --watchlist focus --recipe trend.json --as-of 2025-02-01
+```
+
+`--watchlist` uses **today’s local membership**, not a reconstruction of the
+list at `--as-of`. The cutoff applies only to bars. Each match retains its
+actual last observation date. Members with no history through the cutoff are
+omitted; use `coverage --watchlist focus` with the same cutoff to see them.
+An empty list produces no matches. An unknown name is an error.
+
+Choose the list at run time, never in a recipe or with `--save-recipe`.
+Watchlist screens open an existing workspace read-only, not `--demo`.

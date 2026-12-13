@@ -1,6 +1,6 @@
 //! Coverage is measured against the latest date actually stored in the
 //! workspace. It does not use a clock, infer holidays, or claim live quotes.
-use super::{Database, label};
+use super::{Database, NO_CUTOFF, existing_watchlist};
 use anyhow::{Result, ensure};
 use artha_domain::validate_date;
 use rusqlite::{Transaction, TransactionBehavior, params};
@@ -8,7 +8,6 @@ use serde::Serialize;
 
 pub const MAX_COVERAGE_ROWS: u16 = 1_000;
 const MAX_LATEST_SOURCES: usize = 16;
-const NO_CUTOFF: &str = "9999-12-31";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -98,22 +97,16 @@ impl Database {
         if let Some(date) = as_of {
             validate_date(date)?;
         }
-        let watchlist = watchlist.map(|name| label(name, 64)).transpose()?;
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Deferred)?;
+        let watchlist = watchlist
+            .map(|name| existing_watchlist(&tx, name))
+            .transpose()?;
         let cutoff = as_of.unwrap_or(NO_CUTOFF);
         let covered = if watchlist.is_some() {
             WATCHLIST_COVERAGE
         } else {
             MARKET_COVERAGE
         };
-        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Deferred)?;
-        if let Some(name) = watchlist {
-            let exists = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM watchlists WHERE name = ?1)",
-                [name],
-                |row| row.get::<_, bool>(0),
-            )?;
-            ensure!(exists, "unknown watchlist");
-        }
         let latest: Option<String> = tx.query_row(
             "SELECT max(date) FROM bars WHERE date <= ?1",
             [cutoff],

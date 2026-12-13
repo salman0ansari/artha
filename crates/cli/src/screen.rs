@@ -22,6 +22,9 @@ pub struct ScreenArgs {
     /// Use stored bars through this trading date, inclusive. Not a historical membership list.
     #[arg(long, value_name = "YYYY-MM-DD")]
     as_of: Option<String>,
+    /// Use current local watchlist members, not historical membership at the cutoff.
+    #[arg(long, value_name = "NAME", conflicts_with = "save_recipe")]
+    watchlist: Option<String>,
     /// Run a local .json screen instead of supplying filter flags.
     #[arg(long, value_name = "PATH", conflicts_with_all = ["filters", "save_recipe"])]
     recipe: Option<PathBuf>,
@@ -193,6 +196,10 @@ impl Recipe {
 }
 
 pub fn run(args: ScreenArgs, path: Option<PathBuf>, output: &Output) -> Result<()> {
+    ensure!(
+        !output.demo || args.watchlist.is_none(),
+        "watchlist screens require a local workspace, not --demo"
+    );
     let recipe = match &args.recipe {
         Some(file) => Recipe::read(file)?,
         None => args.filters,
@@ -208,17 +215,29 @@ pub fn run(args: ScreenArgs, path: Option<PathBuf>, output: &Output) -> Result<(
     if let Some(date) = &args.as_of {
         artha_domain::validate_date(date)?;
     }
-    let db = if !output.demo && (args.as_of.is_some() || args.recipe.is_some()) {
+    let read_only = args.as_of.is_some() || args.recipe.is_some() || args.watchlist.is_some();
+    let db = if !output.demo && read_only {
         Database::open_read_only(workspace(path)?)?
     } else {
         open_workspace(path, output.demo)?
     };
     let mut rows = Vec::new();
-    db.for_each_history_through(args.as_of.as_deref(), |history| {
-        rows.extend(screen_query(history, &filter, &query)?);
-        Ok(())
-    })?;
+    db.for_each_scoped_history(
+        args.as_of.as_deref(),
+        args.watchlist.as_deref(),
+        |history| {
+            rows.extend(screen_query(history, &filter, &query)?);
+            Ok(())
+        },
+    )?;
     output.show(&rows, |o| {
+        if let Some(name) = &args.watchlist {
+            writeln!(
+                o,
+                "Watchlist: {} · current local membership, not historical",
+                name.trim()
+            )?;
+        }
         if let Some(date) = &args.as_of {
             writeln!(o, "Stored trading dates through {date} · research only")?;
         }

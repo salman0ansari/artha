@@ -389,3 +389,63 @@ fn dated_scan_visits_one_group_at_a_time_in_one_snapshot() -> Result<()> {
     assert_eq!(reader.instruments()?.len(), 129);
     Ok(())
 }
+
+#[test]
+fn scoped_scan_pins_membership_and_prices_before_decoding() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("scope.sqlite3");
+    let writer = Database::open(&path)?;
+    for symbol in ["ALPHA", "BETA", "GAMMA", "DELTA"] {
+        writer.import_csv(csv(&ROW.replace("ALPHA", symbol)).as_bytes())?;
+    }
+    for member in ["NSE:ALPHA", "NSE:BETA", "NSE:GAMMA", "NSE:ABSENT"] {
+        writer.watch_add("Focus", member)?;
+    }
+    drop(writer);
+    // An invalid date in an unrelated symbol and one in a future row
+    // must never reach checked_bar during a scoped, dated scan.
+    let conn = rusqlite::Connection::open(&path)?;
+    conn.execute_batch(
+        "INSERT INTO bars VALUES ('NSE:OTHER','2025-01-00',10,10,10,10,10);
+         INSERT INTO bars VALUES ('NSE:ALPHA','2025-02-30',10,10,10,10,10);",
+    )?;
+    // WAL only for a concurrent writer in this data-layer test. The CLI
+    // still uses open_read_only, which rejects WAL before creating sidecars.
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    drop(conn);
+    let reader = Database::open(&path)?;
+    let writer = Database::open(&path)?;
+    let cutoff = Some("2025-01-03");
+    let list = Some("Focus");
+    assert!(
+        reader
+            .for_each_scoped_history(cutoff, None, |_| Ok(()))
+            .is_err()
+    );
+    assert!(
+        reader
+            .for_each_scoped_history(None, list, |_| Ok(()))
+            .is_err()
+    );
+    let mut visited = Vec::new();
+    reader.for_each_scoped_history(cutoff, list, |bars| {
+        if visited.is_empty() {
+            writer.watch_remove("Focus", "NSE:GAMMA")?;
+            writer.watch_add("Focus", "NSE:DELTA")?;
+            writer.import_csv(csv(&ROW.replace("ALPHA", "ABSENT")).as_bytes())?;
+        }
+        visited.push(bars[0].instrument.clone());
+        Ok(())
+    })?;
+    assert_eq!(visited, ["NSE:ALPHA", "NSE:BETA", "NSE:GAMMA"]);
+    visited.clear();
+    reader.for_each_scoped_history(cutoff, list, |bars| {
+        visited.push(bars[0].instrument.clone());
+        Ok(())
+    })?;
+    assert_eq!(
+        visited,
+        ["NSE:ABSENT", "NSE:ALPHA", "NSE:BETA", "NSE:DELTA"]
+    );
+    Ok(())
+}

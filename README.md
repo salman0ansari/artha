@@ -71,6 +71,7 @@ Check which symbols actually have enough history before running a screen or open
 
 ```bash
 cargo run --locked -- --db prices.sqlite3 coverage --watchlist focus --as-of 2025-01-02
+cargo run --locked -- --db prices.sqlite3 screen --watchlist focus --as-of 2025-01-02 --min-volume 10000
 cargo run --locked -- --demo --json coverage --limit 5
 ```
 

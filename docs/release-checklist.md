@@ -8,8 +8,8 @@ synthetic data for every check below.
 ## 1. Check the source and tools
 
 Use the Rust toolchain in [rust-toolchain.toml](../rust-toolchain.toml), Python
-3.11+ (standard library), GNU tar, gzip and coreutils. On Ubuntu 24.04, install
-the [Linux CI](../.github/workflows/ci.yml) build dependencies:
+3.11+ (standard library), POSIX sh and awk, GNU tar, gzip and coreutils. On
+Ubuntu 24.04, install the [Linux CI](../.github/workflows/ci.yml) build dependencies:
 
 ```sh
 sudo apt-get update
@@ -37,7 +37,7 @@ then set `CARGO_NET_OFFLINE=true`.
 
 ```sh
 python3 -B scripts/package_linux.py "$HOME/artha-candidate"
-(cd "$HOME/artha-candidate" && sha256sum --check SHA256SUMS)
+(cd "$HOME/artha-candidate" && sha256sum --check --strict SHA256SUMS)
 ```
 
 The script builds both binaries in one locked Cargo release invocation with
@@ -79,14 +79,14 @@ failure. No system directories or shell profiles change.
 (
   set -eu
   cd "$HOME/artha-candidate"
-  sha256sum --check SHA256SUMS
+  sha256sum --check --strict SHA256SUMS
   prefix="$HOME/.local/opt/artha-linux-x86_64"
   mkdir -p "$HOME/.local/opt"
   mkdir -m 700 "$prefix"
   tar --extract --gzip --keep-old-files --no-same-owner \
     --file artha-linux-x86_64.tar.gz --directory "$prefix"
   cd "$prefix"
-  sha256sum --check SHA256SUMS
+  sha256sum --check --strict SHA256SUMS
   ./bin/artha --demo quote NSE:ALPHA
   ./bin/artha --demo lab walk-forward BSE:900001 \
     --plugin examples/walk-forward.json --through 2025-04-03 \
@@ -135,22 +135,48 @@ Synthetic Linux X11/Xvfb smoke covered the native chart, research, portfolio, an
 
 ## 5. Uninstall or roll back
 
-Close Artha. Remove only the files installed in step 3. If a checksum fails,
-inspect the directory instead of deleting it. Reopen the previous installation
-with a compatible workspace copy for rollback.
+Close Artha. A truncated checksum list can still pass a strict check. First
+require all four installed paths exactly once, without extra entries or
+symlinks. If verification fails, inspect the directory instead of deleting it.
+Reopen the previous installation with a compatible workspace copy for rollback.
 
 ```sh
 (
   set -eu
   prefix="$HOME/.local/opt/artha-linux-x86_64"
+  test ! -L "$prefix"
   cd "$prefix"
-  sha256sum --check SHA256SUMS
-  rm -- bin/artha bin/artha-desktop SHA256SUMS
-  rmdir bin
+  test ! -L bin
+  test ! -L examples
+  set -- bin/artha bin/artha-desktop examples/strategy-demo.json examples/walk-forward.json
+  for file in "$@" SHA256SUMS; do
+    test ! -L "$file"
+    test -f "$file"
+  done
+  LC_ALL=C awk '
+    BEGIN {
+      count = ARGC - 1
+      for (i = 1; i <= count; i++) required[ARGV[i]] = 1
+      ARGC = 1  # Read only the manifest on stdin.
+    }
+    length($1) != 64 || $1 !~ /^[0-9a-f]+$/ ||
+      !($2 in required) || $0 != $1 "  " $2 { exit 1 }
+    { delete required[$2] }
+    END { if (NR != count) exit 1 }
+  ' "$@" < SHA256SUMS || {
+    echo "Invalid or incomplete SHA256SUMS. Nothing removed." >&2
+    exit 1
+  }
+  sha256sum --check --strict SHA256SUMS
+  rm -- "$@" SHA256SUMS
+  rmdir bin examples
   cd ..
   rmdir artha-linux-x86_64
 )
 ```
+
+If a directory contains other files, `rmdir` stops without removing them.
+Inspect the remaining files rather than forcing removal.
 
 These commands leave local databases, ledgers, exports, backups and candidate
 archives alone. See [workspace locations](local-workspace.md) before moving data.

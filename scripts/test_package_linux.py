@@ -50,6 +50,41 @@ echo 'artha-desktop [--db PATH] [--demo]'
 """
 
 
+# Exercise only this reviewed fixture, never arbitrary shell from the checklist.
+UNINSTALL = """(
+  set -eu
+  prefix="$HOME/.local/opt/artha-linux-x86_64"
+  test ! -L "$prefix"
+  cd "$prefix"
+  test ! -L bin
+  test ! -L examples
+  set -- bin/artha bin/artha-desktop examples/strategy-demo.json examples/walk-forward.json
+  for file in "$@" SHA256SUMS; do
+    test ! -L "$file"
+    test -f "$file"
+  done
+  LC_ALL=C awk '
+    BEGIN {
+      count = ARGC - 1
+      for (i = 1; i <= count; i++) required[ARGV[i]] = 1
+      ARGC = 1  # Read only the manifest on stdin.
+    }
+    length($1) != 64 || $1 !~ /^[0-9a-f]+$/ ||
+      !($2 in required) || $0 != $1 "  " $2 { exit 1 }
+    { delete required[$2] }
+    END { if (NR != count) exit 1 }
+  ' "$@" < SHA256SUMS || {
+    echo "Invalid or incomplete SHA256SUMS. Nothing removed." >&2
+    exit 1
+  }
+  sha256sum --check --strict SHA256SUMS
+  rm -- "$@" SHA256SUMS
+  rmdir bin examples
+  cd ..
+  rmdir artha-linux-x86_64
+)"""
+
+
 class Candidate(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="artha package ")
@@ -115,6 +150,71 @@ for name in ['artha-desktop', 'unrelated', 'artha']:
         second = self.root / "repeat"
         self.run_fixture(second)
         self.assertEqual(archive.read_bytes(), (second / pkg.ARCHIVE).read_bytes())
+
+    def test_checklist_uninstall_tracks_packaged_files(self):
+        checklist = (pkg.ROOT / "docs/release-checklist.md").read_text(encoding="utf-8")
+        section = checklist.partition("## 5. Uninstall or roll back")[2]
+        self.assertEqual(section.partition("```sh\n")[2].partition("\n```")[0], UNINSTALL)
+        self.run_fixture(self.out)
+        with tarfile.open(self.out / pkg.ARCHIVE) as tar:
+            files = tar.getnames()
+        self.assertEqual(files[-1], pkg.SUMS)
+        self.assertIn("  set -- " + " ".join(files[:-1]) + "\n", UNINSTALL)
+        directories = sorted({str(Path(name).parent) for name in files} - {"."})
+        self.assertIn("  rmdir " + " ".join(directories) + "\n", UNINSTALL)
+        self.assertIn("  rmdir " + pkg.ARCHIVE.removesuffix(".tar.gz") + "\n", UNINSTALL)
+
+    def test_uninstall_checks_the_whole_manifest_before_removal(self):
+        prefix = self.root / ".local/opt/artha-linux-x86_64"
+        names = [f"bin/{name}" for name in pkg.BINS] + [f"examples/{name}" for name in pkg.EXAMPLES]
+        paths = [prefix / name for name in names]
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(path.name.encode("ascii"))
+        lines = [pkg.checksum(path, name) for path, name in zip(paths, names)]
+        manifest = prefix / pkg.SUMS
+
+        def run():
+            return subprocess.run(
+                ["/bin/sh", "-c", UNINSTALL], cwd=self.root, timeout=10,
+                env={"HOME": str(self.root), "PATH": os.defpath}, capture_output=True,
+            )
+
+        def refused():
+            # Strict mode alone succeeds for these fixtures, even with a changed omitted file.
+            subprocess.run(
+                ["sha256sum", "--check", "--strict", pkg.SUMS], cwd=prefix,
+                check=True, capture_output=True, timeout=10,
+            )
+            before = {p: p.read_bytes() for p in [*paths, manifest]}
+            result = run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b"")  # Refuse before invoking sha256sum.
+            self.assertEqual({p: p.read_bytes() for p in before}, before)
+
+        original = paths[-1].read_bytes()
+        paths[-1].write_bytes(b"modified recipe")
+        for case, contents in (
+            ("one retained line", lines[0]),
+            ("duplicate", b"".join([*lines[:-1], lines[0]])),
+            ("unexpected path", b"".join(lines[:-1]) + lines[0].replace(b"bin/", b"./bin/")),
+        ):
+            with self.subTest(case=case):
+                manifest.write_bytes(contents)
+                refused()
+        paths[-1].write_bytes(original)
+        other = self.root / "other-manifest"
+        other.write_bytes(b"".join(lines))
+        manifest.unlink()
+        manifest.symlink_to(other)
+        refused()
+        self.assertTrue(manifest.is_symlink())
+        manifest.unlink()
+        manifest.write_bytes(other.read_bytes())
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(prefix.exists())
+        self.assertEqual(other.read_bytes(), b"".join(lines))
 
     def test_existing_directory_file_and_dangling_link_refused_before_build(self):
         self.out.mkdir()

@@ -148,6 +148,9 @@ enum Command {
 
 #[derive(Args)]
 struct ScreenArgs {
+    /// Use stored bars through this trading date, inclusive. Not a historical membership list.
+    #[arg(long, value_name = "YYYY-MM-DD")]
+    as_of: Option<String>,
     /// AND conditions, e.g. "close > sma20 AND rsi14 <= 65".
     #[arg(long)]
     query: Option<String>,
@@ -293,6 +296,12 @@ fn run(cli: Cli) -> Result<()> {
         let db = Database::memory()?;
         db.load_demo()?;
         db
+    } else if let Command::Screen(ScreenArgs {
+        as_of: Some(date), ..
+    }) = &command
+    {
+        artha_domain::validate_date(date)?;
+        Database::open_read_only(workspace(cli.db)?)?
     } else {
         let path = workspace(cli.db)?;
         Database::open(path).context("could not open the local market workspace")?
@@ -488,11 +497,14 @@ fn run(cli: Cli) -> Result<()> {
                 .unwrap_or_default();
             filter.validate()?;
             let mut rows = Vec::new();
-            db.for_each_history(|history| {
+            db.for_each_history_through(args.as_of.as_deref(), |history| {
                 rows.extend(screen_query(history, &filter, &query)?);
                 Ok(())
             })?;
             output.show(&rows, |o| {
+                if let Some(date) = &args.as_of {
+                    writeln!(o, "Stored trading dates through {date} · research only")?;
+                }
                 if rows.is_empty() {
                     writeln!(o, "No local instruments match.")?;
                 }

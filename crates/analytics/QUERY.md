@@ -35,3 +35,22 @@ For library use, parse once with `ScreenQuery::parse`, then call
 `screen_query(&bars, &filter, &query)` for each history or one combined set.
 Use `ScreenQuery::default()` to skip expressions. Validate `filter` before
 streaming if the input might be empty.
+
+## Screen through a trading date
+
+```sh
+artha --demo screen --as-of 2025-02-01 --query 'close > sma20'
+artha --db prices.sqlite3 --json screen --as-of 2025-02-01 --min-volume 100000
+```
+
+`--as-of YYYY-MM-DD` excludes later bars **before** computing indicators and
+filters. The cutoff is inclusive. Each result shows its own last observation
+date (`latest.date` in JSON), which may be older than the cutoff. Missing
+sessions are never filled, and symbols with no qualifying history are omitted.
+
+This is research, not a backtest. One snapshot of the stored bars includes
+any later corrections or backfills to earlier dates. It cannot tell you what
+was known then or reconstruct historical membership. The stored universe
+may have survivorship bias. The demo runs in memory; dated file screens
+open an existing Artha workspace read-only and reject WAL mode to avoid
+creating SQLite sidecars.

@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+const NO_CUTOFF: &str = "9999-12-31";
 pub const DEMO_SOURCE: &str = "Synthetic demo";
 pub use coverage::{CoverageStatus, InstrumentCoverage, MAX_COVERAGE_ROWS, MarketCoverage};
 pub use csv::CSV_HEADER;
@@ -380,6 +381,18 @@ impl Database {
     pub fn for_each_history_through(
         &self,
         cutoff: Option<&str>,
+        visit: impl FnMut(&[Bar]) -> Result<()>,
+    ) -> Result<()> {
+        self.for_each_scoped_history(cutoff, None, visit)
+    }
+
+    /// Restrict histories to an optional watchlist in the same read snapshot.
+    /// The cutoff applies to bars only, not membership. An empty list visits
+    /// nothing; an unknown list is an error. Never fill in missing sessions.
+    pub fn for_each_scoped_history(
+        &self,
+        cutoff: Option<&str>,
+        watchlist: Option<&str>,
         mut visit: impl FnMut(&[Bar]) -> Result<()>,
     ) -> Result<()> {
         if let Some(date) = cutoff {
@@ -387,13 +400,28 @@ impl Database {
         }
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Deferred)?;
         {
-            let mut stmt = tx.prepare(
-                "SELECT instrument,date,open_paise,high_paise,low_paise,close_paise,volume
-                 FROM bars WHERE ?1 IS NULL OR date <= ?1 ORDER BY instrument,date",
-            )?;
+            let mut stmt;
+            let mut rows = if let Some(name) = watchlist {
+                let name = existing_watchlist(&tx, name)?;
+                // Keep members outermost. Their (name,instrument) key and
+                // bars' (instrument,date) key stream results without sorting.
+                stmt = tx.prepare(
+                    "SELECT b.instrument,b.date,b.open_paise,b.high_paise,b.low_paise,b.close_paise,b.volume
+                     FROM watch_members AS m CROSS JOIN bars AS b
+                       ON b.instrument = m.instrument AND b.date <= ?2
+                     WHERE m.name = ?1 ORDER BY m.instrument,b.date",
+                )?;
+                stmt.query(params![name, cutoff.unwrap_or(NO_CUTOFF)])?
+            } else {
+                stmt = tx.prepare(
+                    "SELECT instrument,date,open_paise,high_paise,low_paise,close_paise,volume
+                     FROM bars WHERE ?1 IS NULL OR date <= ?1 ORDER BY instrument,date",
+                )?;
+                stmt.query([cutoff])?
+            };
             let mut history: Vec<Bar> = Vec::new();
-            for row in stmt.query_and_then([cutoff], checked_bar)? {
-                let bar = row?;
+            while let Some(row) = rows.next()? {
+                let bar = checked_bar(row)?;
                 if history
                     .last()
                     .is_some_and(|b| b.instrument != bar.instrument)
@@ -467,6 +495,17 @@ impl Database {
         let rows = stmt.query_map(args, |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+}
+
+fn existing_watchlist<'a>(tx: &Transaction<'_>, name: &'a str) -> Result<&'a str> {
+    let name = label(name, 64)?;
+    let exists = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM watchlists WHERE name = ?1)",
+        [name],
+        |row| row.get::<_, bool>(0),
+    )?;
+    ensure!(exists, "unknown watchlist");
+    Ok(name)
 }
 
 fn label(input: &str, limit: usize) -> Result<&str> {

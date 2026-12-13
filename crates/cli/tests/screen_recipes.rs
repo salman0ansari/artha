@@ -160,6 +160,7 @@ fn malformed_ambiguous_or_oversized_recipes_fail_before_a_scan() {
         r#"{"version":1,"query":"volume > 1","query":"volume > 2"}"#,
         r#"{"version":1,"min_volume":1,"min_\u0076olume":2}"#,
         r#"{"version":1,"min_volume":1,"as_of":"2025-01-02"}"#,
+        r#"{"version":1,"min_volume":1,"watchlist":"focus"}"#,
         r#"{"version":1,"min_volume":1,"private-input":"https://example.invalid"}"#,
         r#"{"version":1,"min_volume":1,"min_return_pct":null}"#,
         r#"{"version":1,"above_sma_20":1}"#,
@@ -276,4 +277,98 @@ fn neither_read_nor_save_follows_a_final_symlink() {
     refused(dir, &["--demo", "--recipe", "link.json"]);
     assert_eq!(fs::read_to_string(&target).unwrap(), DEMO);
     assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
+}
+
+#[test]
+fn watchlist_filters_before_indicators_and_keeps_each_actual_date() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let path = dir.join("prices.sqlite3");
+    let db = artha_data::Database::open(&path)?;
+    let csv = format!(
+        "{}
+NSE:ALPHA,2025-01-02,10,10,10,10,1,fixture
+NSE:ALPHA,2025-01-03,12,12,12,12,200,fixture
+NSE:ALPHA,2025-01-06,2,2,2,2,1,fixture
+NSE:BETA,2025-01-02,15,15,15,15,100,fixture
+NSE:NEW,2025-01-06,50,50,50,50,500,fixture
+NSE:OTHER,2025-01-03,20,20,20,20,600,fixture\n",
+        artha_data::CSV_HEADER
+    );
+    db.import_csv(csv.as_bytes())?;
+    let name = "Desk's focus";
+    for symbol in ["NSE:ALPHA", "NSE:BETA", "NSE:NEW", "NSE:ABSENT"] {
+        assert!(db.watch_add(name, symbol)?);
+    }
+    assert!(!db.watch_add(name, "nse:alpha")?);
+    db.watch_add("Other", "NSE:ALPHA")?;
+    db.watch_add("Other", "NSE:OTHER")?;
+    drop(db);
+    let before = fs::read(&path)?;
+    let dated = ["--watchlist", name, "--as-of", "2025-01-03"];
+    assert_eq!(
+        ok(dir, &dated),
+        "Watchlist: Desk's focus · current local membership, not historical\n\
+         Stored trading dates through 2025-01-03 · research only\n\
+         NSE:ALPHA  2025-01-03  close 12.00 INR  volume 200\n\
+         NSE:BETA  2025-01-02  close 15.00 INR  volume 100\n"
+    );
+    assert!(ok(dir, &["--watchlist", " Other "]).contains("NSE:OTHER"));
+    assert!(ok(dir, &["--watchlist", name]).contains("NSE:NEW"));
+    let flags = ["--query", "return1_pct >= 20", "--min-volume", "200"];
+    ok(dir, &[&["--save-recipe", "rise.json"][..], &flags].concat());
+    let replay = ["--json", "--recipe", "rise.json"];
+    let result = ok(dir, &[&dated[..], &replay].concat());
+    assert_eq!(result, ok(dir, &[&dated[..], &["--json"], &flags].concat()));
+    let data: Value = serde_json::from_str(&result)?;
+    assert_eq!(data["data"].as_array().unwrap().len(), 1);
+    assert_eq!(data["data"][0]["latest"]["date"], "2025-01-03");
+    assert_eq!(data["data"][0]["latest"]["return_1_pct"], 20.0);
+    // The later reversal correctly removes the hit from the same recipe.
+    let latest = ok(dir, &[&["--watchlist", name][..], &replay].concat());
+    assert_eq!(serde_json::from_str::<Value>(&latest)?["data"], json!([]));
+    assert_eq!(fs::read(path)?, before);
+    assert_eq!(fs::read_dir(dir)?.count(), 2);
+    Ok(())
+}
+
+#[test]
+fn watchlist_scope_is_run_only_and_empty_is_not_missing() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let scope = ["--watchlist", "Empty"];
+    refused(dir, &scope);
+    refused(
+        dir,
+        &[&scope[..], &["--save-recipe", "new.json", "--above-sma-20"]].concat(),
+    );
+    assert_eq!(fs::read_dir(dir)?.count(), 0);
+    let path = dir.join("prices.sqlite3");
+    let db = artha_data::Database::open(&path)?;
+    // An empty watchlist must not fall back to the rest of the workspace.
+    let csv = format!(
+        "{}\nNSE:ALPHA,2025-01-02,1,1,1,1,1,fixture\n",
+        artha_data::CSV_HEADER
+    );
+    db.import_csv(csv.as_bytes())?;
+    db.watch_add("Empty", "NSE:ALPHA")?;
+    db.watch_remove("Empty", "NSE:ALPHA")?;
+    drop(db);
+    let before = fs::read(&path)?;
+    let out = ok(dir, &[&scope[..], &["--json"]].concat());
+    assert_eq!(serde_json::from_str::<Value>(&out)?["data"], json!([]));
+    for (name, expected) in [
+        ("Missing", "unknown watchlist"),
+        (" ", "label"),
+        ("a\nb", "label"),
+        (&"x".repeat(65), "label"),
+    ] {
+        let err = screen(dir).args(["--watchlist", name]).output()?;
+        assert!(!err.status.success() && err.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&err.stderr).contains(expected));
+    }
+    refused(dir, &["--demo", "--watchlist", "Empty"]);
+    assert_eq!(fs::read(path)?, before);
+    assert_eq!(fs::read_dir(dir)?.count(), 1);
+    Ok(())
 }

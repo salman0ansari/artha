@@ -90,6 +90,14 @@ impl Lab {
     }
 
     pub fn install(&mut self, bundle: RecipeBundle) {
+        if let Some(walk) = &mut self.forward {
+            walk.grid = Some(bundle);
+            self.editing = None;
+            self.path = None;
+            self.scroll.scroll_to_item(0);
+            self.clear();
+            return;
+        }
         // Preserve all unsaved edits to the built-in model while reviewing.
         self.unload(false);
         let first = &bundle.strategies[0];
@@ -147,8 +155,8 @@ impl Lab {
 
     pub fn checked_experiment(&self) -> Result<model::Experiment> {
         ensure!(
-            self.basket.is_none(),
-            "Single-stock replay cannot run a basket."
+            self.basket.is_none() && self.forward.is_none(),
+            "Single-stock replay cannot run a basket or walk-forward grid."
         );
         let request = self.form.experiment()?;
         if let Some(library) = &self.library {
@@ -205,6 +213,10 @@ impl Desk {
             lab.replace = true;
         }
         lab.editing = None;
+        if let Some(walk) = &mut lab.forward {
+            // A failed replacement must not silently reuse an older grid.
+            walk.grid = None;
+        }
         lab.clear();
         let demo = self.view.demo;
         self.request(
@@ -237,7 +249,11 @@ impl Desk {
         if self.reject_non_stock_bundle(cx) {
             return;
         }
-        if self.view.demo {
+        if self.view.demo && matches!(&self.pane, Some(Pane::Lab(lab)) if lab.forward.is_some()) {
+            self.error =
+                Some("Demo uses a fixed grid. Switch to local data to choose a JSON grid.".into());
+            cx.notify();
+        } else if self.view.demo {
             self.read_recipes(Source::Example, cx);
         } else if let Some(Pane::Lab(lab)) = &mut self.pane {
             lab.path = Some(String::new());

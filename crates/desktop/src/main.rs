@@ -479,6 +479,7 @@ impl Desk {
             (true, "o") => Some(Action::Open),
             (true, "r") => Some(Action::Refresh),
             (true, "l") => Some(Action::Lab(lab::Command::Open)),
+            (true, "t") => Some(Action::Lab(lab::Command::Forward)),
             (true, "b") => Some(Action::Lab(lab::Command::Basket(
                 lab::basket::Command::Open,
             ))),

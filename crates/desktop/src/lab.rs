@@ -2,6 +2,7 @@
 //! immediately. No execution path leads to an order, file write or network.
 pub mod basket;
 mod bundles;
+pub mod forward;
 mod model;
 mod report;
 mod spot;
@@ -20,6 +21,9 @@ pub const MODELS_PER_PAGE: usize = 12;
 #[derive(Clone, Copy)]
 pub enum Command {
     Open,
+    Forward,
+    Fold(usize),
+    Ranks,
     BackToSpot,
     Basket(basket::Command),
     Fill(usize),
@@ -41,6 +45,7 @@ pub enum Command {
 pub struct Lab {
     pub models: Vec<Strategy>,
     pub basket: Option<basket::Selection>,
+    pub forward: Option<forward::Walk>,
     pub fill_index: Option<usize>,
     pub library: Option<Library>,
     pub path: Option<String>,
@@ -63,6 +68,7 @@ impl Lab {
         Self {
             models,
             basket: None,
+            forward: None,
             fill_index: None,
             library: None,
             path: None,
@@ -78,8 +84,18 @@ impl Lab {
         }
     }
 
+    // Refresh and plain Enter must not run a user-selected grid or recipe.
+    fn needs_explicit_run(&self, demo: bool) -> bool {
+        self.library.is_some() || (self.forward.is_some() && !demo)
+    }
+
     pub fn clear(&mut self) {
         self.outcome = None;
+        if let Some(state) = &mut self.forward {
+            state.study = None;
+            state.selected = 0;
+            state.page = 0;
+        }
         self.fill_index = None;
         if let Some(state) = &mut self.basket {
             state.page = 0;
@@ -120,6 +136,16 @@ impl Lab {
         }
     }
 
+    fn tape_page_size(&self) -> usize {
+        // Reserve the gap and tail annotation line even at minimum height.
+        // Navigation and rendering must agree on page boundaries.
+        if self.forward.is_some() {
+            forward::ROWS
+        } else {
+            PAGE
+        }
+    }
+
     /// Anchor the newest page at the end, even when the row count is
     /// not divisible by the page size.
     pub fn tape_range(&self, output: &Outcome) -> std::ops::Range<usize> {
@@ -129,8 +155,9 @@ impl Lab {
             output.fills.len()
         };
         let reverse = n.saturating_sub(1).saturating_sub(self.tape_index(output));
-        let end = n.saturating_sub(reverse / PAGE * PAGE);
-        end.saturating_sub(PAGE)..end
+        let size = self.tape_page_size();
+        let end = n.saturating_sub(reverse / size * size);
+        end.saturating_sub(size)..end
     }
 
     fn move_page(&mut self, back: bool) {
@@ -138,10 +165,11 @@ impl Lab {
             return;
         };
         let index = self.tape_index(out);
+        let size = self.tape_page_size();
         let target = if back {
-            index.saturating_sub(PAGE)
+            index.saturating_sub(size)
         } else {
-            index + PAGE
+            index + size
         };
         let count = out.fills.len();
         if self.daily {
@@ -156,9 +184,9 @@ impl Lab {
 }
 
 impl Desk {
-    /// Automatic demo runs and generic refresh never test a bundle.
+    /// Automatic demo runs and generic refresh never test a local bundle.
     pub fn run_lab(&mut self, cx: &mut Context<Self>) {
-        if matches!(&self.pane, Some(Pane::Lab(lab)) if lab.library.is_none()) {
+        if matches!(&self.pane, Some(Pane::Lab(lab)) if !lab.needs_explicit_run(self.view.demo)) {
             self.evaluate_lab(cx);
         }
     }
@@ -174,6 +202,10 @@ impl Desk {
         lab.clear();
         if let Some(library) = &mut lab.library {
             library.trials.remove(&lab.selected);
+        }
+        if lab.forward.is_some() {
+            self.evaluate_forward(cx);
+            return;
         }
         if lab.basket.is_some() {
             self.evaluate_basket(cx);
@@ -225,12 +257,16 @@ impl Desk {
         if self.loading || self.picking {
             return;
         }
+        if matches!(cmd, Command::Forward) {
+            self.open_forward(cx);
+            return;
+        }
         if matches!(cmd, Command::Basket(basket::Command::Open)) {
             self.open_basket(cx);
             return;
         }
         if matches!(cmd, Command::Open) {
-            if matches!(&self.pane, Some(Pane::Lab(lab)) if lab.form.spot.is_none() && lab.basket.is_none())
+            if matches!(&self.pane, Some(Pane::Lab(lab)) if lab.form.spot.is_none() && lab.basket.is_none() && lab.forward.is_none())
             {
                 return;
             }
@@ -259,7 +295,14 @@ impl Desk {
         lab.editing = None;
         self.error = None;
         match cmd {
-            Command::Open => (),
+            Command::Open | Command::Forward => (),
+            Command::Fold(index) => lab.select_fold(index),
+            Command::Ranks => {
+                if let Some(walk) = &mut lab.forward {
+                    walk.ranks = true;
+                    walk.page = 0;
+                }
+            }
             Command::Basket(action) => {
                 self.error = lab.select_basket(action).err().map(|e| e.to_string());
             }
@@ -288,7 +331,7 @@ impl Desk {
             Command::Review => lab.clear(),
             Command::Builtins(copy) => lab.unload(copy),
             Command::Strategy(index) => {
-                if lab.basket.is_some() {
+                if lab.basket.is_some() || lab.forward.is_some() {
                     return;
                 }
                 lab.choose(index);
@@ -330,6 +373,11 @@ impl Desk {
                 lab.replace = true;
                 // Keep keyboard editing visible in short windows.
                 lab.scroll.scroll_to_item(match index {
+                    i if lab.forward.is_some() => match i {
+                        model::SYMBOL => 1,
+                        model::FROM | model::THROUGH => 2,
+                        _ => 3,
+                    },
                     model::SYMBOL if lab.basket.is_some() => 1,
                     model::SYMBOL => 2,
                     model::FROM | model::THROUGH => 3,
@@ -351,9 +399,20 @@ impl Desk {
                 if let Some(state) = &mut lab.basket {
                     state.tape = basket::Tape::Ledger;
                 }
+                if let Some(walk) = &mut lab.forward {
+                    walk.ranks = false;
+                }
                 lab.daily = daily;
             }
-            Command::Page(back) => lab.move_page(back),
+            Command::Page(back) => {
+                if let Some(walk) = &mut lab.forward
+                    && walk.ranks
+                {
+                    walk.turn_page(back);
+                } else {
+                    lab.move_page(back);
+                }
+            }
         }
         cx.notify();
     }
@@ -369,6 +428,12 @@ impl Desk {
         let k = &e.keystroke;
         let cmd = k.modifiers.control || k.modifiers.platform;
         let key = k.key.as_str();
+        if let Some(walk) = &lab.forward
+            && let Some(action) = walk.key(key, cmd, k.modifiers.shift, lab.editing)
+        {
+            self.lab_command(action, cx);
+            return;
+        }
         if let Some(state) = &lab.basket
             && let Some(action) = state.key(key, cmd, k.modifiers.shift, lab.editing)
         {
@@ -383,7 +448,7 @@ impl Desk {
             return;
         }
         let action = match (cmd, key) {
-            (false, "enter") if lab.library.is_some() => {
+            (false, "enter") if lab.needs_explicit_run(self.view.demo) => {
                 lab.editing = None;
                 cx.notify();
                 return;

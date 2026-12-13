@@ -109,6 +109,11 @@ impl Palette {
             Action::Lab(crate::lab::Command::Open),
         );
         add(
+            "Walk-forward · equity holdouts",
+            "Ctrl T",
+            Action::Lab(crate::lab::Command::Forward),
+        );
+        add(
             "Basket replay · stock strategies",
             "Ctrl B",
             Action::Lab(crate::lab::Command::Basket(

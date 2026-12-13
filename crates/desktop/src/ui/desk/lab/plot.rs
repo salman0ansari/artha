@@ -98,7 +98,9 @@ fn curves(out: Arc<Outcome>, selected: usize, hit: chart::Hit) -> impl IntoEleme
                 loss.line_to(down);
                 prior_x = x;
             }
-            loss.line_to(pt(width - 1., y2));
+            // A one-session holdout has no later point. Extending its fill
+            // to the far edge would imply an unobserved drawdown recovery.
+            loss.line_to(pt(prior_x, y2));
             loss.close();
             if let Ok(area) = loss.build() {
                 window.paint_path(area, gpui::rgba(0xb4435038));

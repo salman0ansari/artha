@@ -75,7 +75,7 @@ pub(super) fn path_panel(
         .child(line)
         .child(controls)
         .when_some(error, |s, error| s.child(paragraph(error, DOWN)))
-        .child(paragraph("Preview does not run a test. Until you choose Test recipe, no history is sent to the simulator.", QUIET));
+        .child(paragraph("Preview does not run a test. The simulator reads history only when you explicitly start a test.", QUIET));
     col().flex_1().min_h_0().child(title).child(content)
 }
 

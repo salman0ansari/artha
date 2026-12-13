@@ -56,21 +56,27 @@ pub struct MarketCoverage {
     pub rows: Vec<InstrumentCoverage>,
 }
 
-const COVERAGE_CTE: &str = "
-WITH observed AS (
+// Positions are shared by both queries: cutoff (?1), optional watchlist
+// name (?2), workspace reference date (?3), and, for detail, row limit (?4).
+const MARKET_COVERAGE: &str = "
+WITH covered AS (
   SELECT instrument, min(date) AS first_day, max(date) AS last_day, count(*) AS sessions
-  FROM bars
-  WHERE date <= ?1 AND (?2 IS NULL OR EXISTS (
-    SELECT 1 FROM watch_members WHERE name = ?2 AND instrument = bars.instrument
-  ))
+  FROM bars WHERE date <= ?1
   GROUP BY instrument
-), scope AS (
-  SELECT instrument FROM observed WHERE ?2 IS NULL
-  UNION ALL
-  SELECT instrument FROM watch_members WHERE name = ?2
-), covered AS (
-  SELECT scope.instrument, first_day, last_day, coalesce(sessions, 0) AS sessions
-  FROM scope LEFT JOIN observed USING (instrument)
+)
+";
+
+// Start from the watchlist's primary-key prefix, then range-seek each
+// member in bars' (instrument, date) key. Keeping the date bound in the
+// JOIN preserves members whose first observation is after the cutoff.
+const WATCHLIST_COVERAGE: &str = "
+WITH covered AS (
+  SELECT member.instrument, min(bar.date) AS first_day, max(bar.date) AS last_day,
+         count(bar.date) AS sessions
+  FROM watch_members AS member
+  LEFT JOIN bars AS bar ON bar.instrument = member.instrument AND bar.date <= ?1
+  WHERE member.name = ?2
+  GROUP BY member.instrument
 )
 ";
 
@@ -94,6 +100,11 @@ impl Database {
         }
         let watchlist = watchlist.map(|name| label(name, 64)).transpose()?;
         let cutoff = as_of.unwrap_or(NO_CUTOFF);
+        let covered = if watchlist.is_some() {
+            WATCHLIST_COVERAGE
+        } else {
+            MARKET_COVERAGE
+        };
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Deferred)?;
         if let Some(name) = watchlist {
             let exists = tx.query_row(
@@ -110,7 +121,7 @@ impl Database {
         )?;
         let mut result = tx.query_row(
             &format!(
-                "{COVERAGE_CTE}
+                "{covered}
                  SELECT min(first_day), max(last_day), count(*), coalesce(sum(sessions), 0),
                         count(CASE WHEN last_day = ?3 THEN 1 END),
                         count(CASE WHEN last_day < ?3 THEN 1 END),
@@ -136,7 +147,7 @@ impl Database {
         )?;
         {
             let mut query = tx.prepare(&format!(
-                "{COVERAGE_CTE}
+                "{covered}
                  SELECT instrument, first_day, last_day, sessions FROM covered
                  ORDER BY last_day IS NULL DESC, last_day = ?3, instrument ASC LIMIT ?4"
             ))?;

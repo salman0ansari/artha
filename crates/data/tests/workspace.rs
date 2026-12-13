@@ -428,15 +428,17 @@ fn scoped_scan_pins_membership_and_prices_before_decoding() -> Result<()> {
             .is_err()
     );
     let mut visited = Vec::new();
-    reader.for_each_scoped_history(cutoff, list, |bars| {
+    let members = reader.for_each_watchlist_history(cutoff, "Focus", |bars| {
         if visited.is_empty() {
             writer.watch_remove("Focus", "NSE:GAMMA")?;
             writer.watch_add("Focus", "NSE:DELTA")?;
+            writer.watch_add("Focus", "NSE:UNPRICED")?;
             writer.import_csv(csv(&ROW.replace("ALPHA", "ABSENT")).as_bytes())?;
         }
         visited.push(bars[0].instrument.clone());
         Ok(())
     })?;
+    assert_eq!(members, 4);
     assert_eq!(visited, ["NSE:ALPHA", "NSE:BETA", "NSE:GAMMA"]);
     visited.clear();
     reader.for_each_scoped_history(cutoff, list, |bars| {
@@ -446,6 +448,15 @@ fn scoped_scan_pins_membership_and_prices_before_decoding() -> Result<()> {
     assert_eq!(
         visited,
         ["NSE:ABSENT", "NSE:ALPHA", "NSE:BETA", "NSE:DELTA"]
+    );
+    assert_eq!(
+        reader.for_each_watchlist_history(cutoff, "Focus", |_| Ok(()))?,
+        5
+    );
+    assert!(
+        reader
+            .for_each_watchlist_history(cutoff, "Missing", |_| Ok(()))
+            .is_err()
     );
     Ok(())
 }

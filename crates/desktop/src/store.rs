@@ -135,6 +135,11 @@ pub enum Job {
         crate::desk::screens::Request,
         oneshot::Sender<Result<crate::desk::screens::Report>>,
     ),
+    ScreenLists(
+        bool,
+        std::sync::Weak<()>,
+        oneshot::Sender<Result<Vec<String>>>,
+    ),
     Presets(
         bool,
         Option<SavedView>,
@@ -221,16 +226,18 @@ pub fn spawn(path: Option<PathBuf>) -> std::io::Result<SyncSender<Job>> {
                         if request.cancelled() {
                             continue;
                         }
-                        // File screens must not create or adopt a workspace, even
-                        // when the Desk failed to open its writable connection.
-                        let result = if demo {
-                            database(&mut sample, true, &path).and_then(|db| request.run(db))
-                        } else {
-                            workspace_path(&path)
-                                .and_then(Database::open_read_only)
-                                .and_then(|db| request.run(&db))
-                        };
-                        let _ = reply.send(result);
+                        let _ =
+                            reply.send(screen_read(&mut sample, demo, &path, |db| request.run(db)));
+                    }
+                    Job::ScreenLists(demo, ticket, reply) => {
+                        if ticket.strong_count() > 0 {
+                            let _ = reply.send(screen_read(
+                                &mut sample,
+                                demo,
+                                &path,
+                                Database::watchlists,
+                            ));
+                        }
                     }
                     Job::Research(query, reply) => {
                         let result = if matches!(query.panel, Panel::Movers | Panel::Breadth)
@@ -293,6 +300,21 @@ fn presets(
             .context("Chart saved, but the list could not be refreshed")
     } else {
         store.list()
+    }
+}
+
+// Neither a scan nor the list chooser may create or adopt a local workspace,
+// even when the Desk failed to open its writable connection.
+fn screen_read<T>(
+    sample: &mut Option<Database>,
+    demo: bool,
+    path: &Option<PathBuf>,
+    read: impl FnOnce(&Database) -> Result<T>,
+) -> Result<T> {
+    if demo {
+        read(database(sample, true, path)?)
+    } else {
+        read(&Database::open_read_only(workspace_path(path)?)?)
     }
 }
 

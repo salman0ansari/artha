@@ -393,6 +393,30 @@ impl Database {
         &self,
         cutoff: Option<&str>,
         watchlist: Option<&str>,
+        visit: impl FnMut(&[Bar]) -> Result<()>,
+    ) -> Result<()> {
+        self.visit_scoped_history(cutoff, watchlist, None, visit)
+    }
+
+    /// As in `for_each_scoped_history`, with the watchlist's current member
+    /// count, including unpriced symbols. Read it in the same transaction as
+    /// the bars so a concurrent edit cannot make an empty list look unpriced.
+    pub fn for_each_watchlist_history(
+        &self,
+        cutoff: Option<&str>,
+        watchlist: &str,
+        visit: impl FnMut(&[Bar]) -> Result<()>,
+    ) -> Result<usize> {
+        let mut members = 0;
+        self.visit_scoped_history(cutoff, Some(watchlist), Some(&mut members), visit)?;
+        Ok(members)
+    }
+
+    fn visit_scoped_history(
+        &self,
+        cutoff: Option<&str>,
+        watchlist: Option<&str>,
+        members: Option<&mut usize>,
         mut visit: impl FnMut(&[Bar]) -> Result<()>,
     ) -> Result<()> {
         if let Some(date) = cutoff {
@@ -403,6 +427,14 @@ impl Database {
             let mut stmt;
             let mut rows = if let Some(name) = watchlist {
                 let name = existing_watchlist(&tx, name)?;
+                if let Some(members) = members {
+                    let count: i64 = tx.query_row(
+                        "SELECT count(*) FROM watch_members WHERE name=?1",
+                        [name],
+                        |row| row.get(0),
+                    )?;
+                    *members = usize::try_from(count)?;
+                }
                 // Keep members outermost. Their (name,instrument) key and
                 // bars' (instrument,date) key stream results without sorting.
                 stmt = tx.prepare(

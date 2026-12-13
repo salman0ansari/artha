@@ -95,12 +95,14 @@ On a **1d** series, choose **Replay** or press **R**. The Lab uses the exact ven
 Open **Market → Screens**, press **Ctrl/Cmd+J**, or type **Screens** in the command palette. The Monitor’s **Filter** still finds symbols by name. Screens uses the CLI’s [expression language](../analytics/QUERY.md) against daily NSE/BSE prices instead.
 
 1. Type or paste a comparison, or select an example. **Tab** moves to **Through**. Leave it blank for the latest stored prices or enter an inclusive trading-date cutoff (`YYYY-MM-DD`).
-2. Choose **All symbols** or **Default watchlist** (**Ctrl/Cmd+Space**). Membership is current, not historical. A missing list is an error; an empty list returns zero matches.
+2. Choose **All symbols** or **Choose list…** (**Ctrl/Cmd+P**). Type to filter watchlist names. Use **↑/↓**, **PgUp/PgDn**, **Home/End** or click a row. **Enter** applies the selected list without running a screen. **Esc** dismisses the chooser and restores the previous draft or results. **Ctrl/Cmd+Space** switches between All and the last list selected in this screen (initially Default).
 3. Press **Enter** to run. Editing, pasting and choosing examples never launch a scan. **↑/↓**, **PgUp/PgDn** and **Home/End** select a result. **Tab** edits again; **Ctrl/Cmd+Enter** reruns. **Esc** discards the screen, even while the database worker is busy.
 
 Try `close > sma20` through `2025-02-01` in the synthetic demo. Two of four priced symbols match. Both show **31 January**, the last stored session before Saturday. Each symbol uses its own actual observation date; earlier sessions are never filled. Indicators use only bars through the cutoff, including any later corrections to stored history. Symbols without any eligible bars are excluded from the priced count. This is not a historical reconstruction of the market.
 
 The preview ends at the selected observation. **Enter** on a result opens that instrument’s **latest** Desk chart, without the cutoff. Counts cover all matches; the view keeps the first 1,000 in symbol order, with up to 21 observed bars per preview. Local scans open an existing rollback-journal workspace read-only. Nothing is fetched, imported, submitted or saved by Screens.
+
+Names come from the current workspace, never another mode. The demo does not load local lists. Membership is current, even with a historical cutoff. A run reads membership and prices together. An empty watchlist is different from one with members but no eligible prices. A missing list is an error and never switches the scan to All. Choosing a different scope disarms previous results until you run again. On the Desk, Space still toggles membership in Default only.
 
 ## Market movers and event calendar
 

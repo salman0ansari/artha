@@ -139,6 +139,24 @@ impl Desk {
         body.child(panes)
     }
 
+    fn quote_source(&self, cx: &Context<Self>) -> String {
+        if self.view.demo {
+            return "Not live".into();
+        }
+        if self.data.sources.is_empty() {
+            return "No source".into();
+        }
+
+        // Keep an overlong attribution visibly abbreviated, not clipped.
+        let source = self.data.sources.join(", ");
+        let style = gpui::TextStyle::default();
+        let mut runs = vec![style.to_run(source.len())];
+        cx.text_system()
+            .line_wrapper(style.font(), px(12.))
+            .truncate_line(source.into(), px(180.), "…", &mut runs)
+            .to_string()
+    }
+
     fn instrument_bar(&self, item: &Row, width: f32, cx: &Context<Self>) -> Div {
         let (exchange, ticker) = item.symbol.split_once(':').unwrap_or(("", &item.symbol));
         let bars = &self.data.bars;
@@ -146,45 +164,58 @@ impl Desk {
             .last_chunk::<2>()
             .map(|[a, b]| b.close_paise - a.close_paise);
         let ink = movement(item.change);
-        let mut bar = row()
-            .flex_none()
-            .h(px(46.))
-            .px_3()
-            .gap(px(if width < 1120. { 8. } else { 12. }))
-            .border_b_1()
-            .border_color(rgb(EDGE))
-            .child(number(exchange, 12., COPPER).font_weight(FontWeight::BOLD))
+        let gap = px(if width < 1120. { 8. } else { 12. });
+        // Reserve the controls first. Only wrap between complete quote fields:
+        // squeezing independent text nodes can cut through digits and dates.
+        let mut details = row()
+            .flex_1()
+            .min_w_0()
+            .min_h(px(45.))
+            .py(px(4.))
+            .flex_wrap()
+            .gap_x(gap)
             .child(
-                label(ticker, 18., INK)
-                    .font_weight(FontWeight::BOLD)
-                    .max_w(px(236.))
-                    .truncate(),
-            )
-            .child(rule());
+                row()
+                    .flex_none()
+                    .gap(gap)
+                    .child(number(exchange, 12., COPPER).font_weight(FontWeight::BOLD))
+                    .child(label(ticker, 18., INK).font_weight(FontWeight::BOLD)),
+            );
         if let Some(last) = bars.last() {
             let delta = change.map_or_else(
                 || "—".to_owned(),
                 |v| format!("{}{}", if v > 0 { "+" } else { "" }, format_inr(v)),
             );
-            bar = bar
+            let source = self.quote_source(cx);
+            details = details
                 .child(
-                    number(format!("₹{}", format_inr(last.close_paise)), 19., INK)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .truncate(),
+                    row().flex_none().gap(gap).child(rule()).child(
+                        number(format!("₹{}", format_inr(last.close_paise)), 19., INK)
+                            .font_weight(FontWeight::SEMIBOLD),
+                    ),
                 )
-                .child(number(format!("{delta}  {}", percent(item.change)), 13., ink).truncate())
-                .child(rule())
-                .child(label(format!("Close  {}", date(&last.date, true)), 12., MUTED).truncate())
-                .when(width >= 1170., |s| {
-                    let source = if self.view.demo {
-                        "Not live".into()
-                    } else {
-                        self.data.sources.join(", ")
-                    };
-                    s.child(label(source, 12., QUIET).max_w(px(180.)).truncate())
-                });
+                .child(number(format!("{delta}  {}", percent(item.change)), 13., ink).flex_none())
+                .child(
+                    row()
+                        .flex_none()
+                        .gap(gap)
+                        .items_start()
+                        .child(rule())
+                        .child(label(
+                            format!("Close  {}", date(&last.date, true)),
+                            12.,
+                            MUTED,
+                        ))
+                        .child(label(source, 12., QUIET)),
+                );
         }
-        bar.child(spacer())
+        row()
+            .flex_none()
+            .px_3()
+            .gap(gap)
+            .border_b_1()
+            .border_color(rgb(EDGE))
+            .child(details)
             .child(tiny(
                 "desk-watch",
                 if item.watched {

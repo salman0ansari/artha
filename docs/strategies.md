@@ -49,6 +49,28 @@ are rejected. Costs are generic inputs, not a statutory tariff model.
   A win is a strictly positive cash change after both legs' costs. Open
   positions do not contribute to either count.
 
+### Observed-session risk
+
+For single-equity `lab run`, each adjacent pair of marked closes gives a
+simple percent return `r = 100 × (current − prior) / prior`. Marks already
+include fees, slippage, warm-up cash and positions still open. Friday to
+Monday counts once if there are no intervening observations. The first mark
+has no prior return. No missing dates, initial cash interval or annualization
+factor are added.
+
+- `return_count` (`n`) counts valid returns; `negative_returns` counts those
+  strictly below zero. A fall to zero is a valid −100% return. A later pair
+  starting at zero increments `undefined_returns` instead of adding a zero
+  return. Such pairs are skipped, never bridged.
+- `sample_volatility_pct` is the sample standard deviation of valid returns
+  around their arithmetic mean, using divisor `n − 1`. It needs two returns.
+- `downside_rms_pct` is `sqrt(sum(min(r, 0)²) / n)`. The target is zero and
+  the denominator includes gains and flat intervals. It needs one return.
+
+Unavailable values appear as `n/a` (JSON `null`). Three flat marks give two
+zero returns and both measures are zero. These summaries never select a
+strategy, join independent holdouts or combine equity and crypto histories.
+
 ## Rules and warm-up
 
 The serialized strategy is a closed, typed object, for example

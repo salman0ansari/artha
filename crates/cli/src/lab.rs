@@ -6,12 +6,17 @@ use anyhow::{Context, Result, ensure};
 use artha_analytics::basket::{
     BasketConfig, BasketStrategy, simulate_basket, simulate_basket_against,
 };
-use artha_analytics::strategies::{RecipeBundle, SimulationConfig, Strategy, simulate};
+use artha_analytics::strategies::{
+    ObservedRisk, RecipeBundle, SimulationConfig, Strategy, simulate,
+};
 use artha_data::Database;
 use artha_domain::{normalize_instrument, parse_inr, validate_date};
 use clap::{Args, Subcommand, ValueEnum};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::{
+    io::{self, Write},
+    path::PathBuf,
+};
 
 const MAX_COMPARE_BARS: usize = 250_000;
 
@@ -38,7 +43,7 @@ pub enum Lab {
     List,
     /// Validate a local strategy plugin without a database or network.
     Check { plugin: PathBuf },
-    /// Run exactly one recipe from an audited local bundle.
+    /// Replay one equity recipe and report unannualized risk per observed session.
     Run {
         #[command(flatten)]
         input: Dataset,
@@ -254,6 +259,19 @@ impl Dataset {
     }
 }
 
+fn print_risk(out: &mut dyn Write, label: &str, risk: &ObservedRisk) -> io::Result<()> {
+    let pct = |value: Option<f64>| value.map_or_else(|| "n/a".to_owned(), |v| format!("{v:.4}%"));
+    writeln!(
+        out,
+        "  {label}: valid returns {} / negative {} / undefined {} / sample SD {} / downside RMS {}",
+        risk.return_count,
+        risk.negative_returns,
+        risk.undefined_returns,
+        pct(risk.sample_volatility_pct),
+        pct(risk.downside_rms_pct)
+    )
+}
+
 pub fn run(command: Lab, db: Option<PathBuf>, out: &Output) -> Result<()> {
     match command {
         Lab::Readiness(args) => readiness::run(args, db, out),
@@ -293,8 +311,15 @@ pub fn run(command: Lab, db: Option<PathBuf>, out: &Output) -> Result<()> {
                 .context("unknown strategy recipe ID")?;
             let bars = input.history(db, out)?;
             let result = simulate(&bars, entry.strategy, &entry.config)?;
+            let model = result.result.observed_risk();
+            let hold = result.buy_and_hold.observed_risk();
             out.show(
-                serde_json::json!({"bundle": bundle.id, "recipe": entry.id, "simulation": &result}),
+                serde_json::json!({
+                    "bundle": bundle.id,
+                    "recipe": entry.id,
+                    "simulation": &result,
+                    "risk": { "model": model, "buy_and_hold": hold }
+                }),
                 |o| {
                     writeln!(
                         o,
@@ -307,7 +332,13 @@ pub fn run(command: Lab, db: Option<PathBuf>, out: &Output) -> Result<()> {
                         result.result.return_pct,
                         result.result.max_drawdown_pct,
                         result.excess_return_pp
-                    )
+                    )?;
+                    writeln!(
+                        o,
+                        "Close-to-close risk per observed session (not annualized):"
+                    )?;
+                    print_risk(o, "Model", &model)?;
+                    print_risk(o, "Buy and hold", &hold)
                 },
             )
         }

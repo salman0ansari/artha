@@ -25,6 +25,19 @@ Supply an existing local workspace with `--db` and omit `--demo` for your own au
 
 A plugin is an explicit versioned JSON recipe bundle with a stable ID, human-readable label, built-in strategy type, and bounded parameters. It contains no executable or dynamic-library path, imports no network data, and needs no shell. Unknown fields, invalid intervals, duplicate IDs and oversized requests fail validation. The default engine uses whole shares; cryptocurrency requires separate fractional-lot accounting rather than treating a coin as a share.
 
+## Read the risk of a single equity replay
+
+`lab run` shows [close-to-close risk](strategies.md#observed-session-risk)
+for the model and the same-cost buy-and-hold account separately. In the
+`NSE:ALPHA` trend demo above, 90 marks give 89 observed returns. The model
+stayed in cash, so its sample volatility and downside RMS are both zero.
+Buy-and-hold had 32 negative returns, 0.3443% sample volatility and 0.1796%
+downside RMS per observed interval. These are historical, not annualized.
+
+With `--json`, find the two summaries at `data.risk.model` and
+`data.risk.buy_and_hold`. The original `data.simulation` still contains both
+complete ledgers.
+
 ## Check one equity history before a replay
 
 ```sh

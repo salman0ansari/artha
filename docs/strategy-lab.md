@@ -16,6 +16,11 @@ target/debug/artha --demo --json lab run NSE:ALPHA \
 python3 -B scripts/smoke_strategy_lab.py target/debug/artha
 ```
 
+The same smoke script runs in CI. It uses only synthetic data and a disposable
+profile, checking recipe validation, independent walk-forward holdouts,
+a stock-basket benchmark, and fractional crypto settlement without writing a
+workspace. It also rejects an overlapping holdout and a mismatched quote asset.
+
 Supply an existing local workspace with `--db` and omit `--demo` for your own authorized history. The simulation gate rejects research-only observations rather than silently switching datasets. In particular, [NSE website data is restricted for simulation](https://www.nseindia.com/static/nse-terms-of-use). Confirm your source permissions before importing data for a replay.
 
 A plugin is an explicit versioned JSON recipe bundle with a stable ID, human-readable label, built-in strategy type, and bounded parameters. It contains no executable or dynamic-library path, imports no network data, and needs no shell. Unknown fields, invalid intervals, duplicate IDs and oversized requests fail validation. The default engine uses whole shares; cryptocurrency requires separate fractional-lot accounting rather than treating a coin as a share.

@@ -8,12 +8,14 @@
 mod candle;
 mod engine;
 mod recipe;
+mod risk;
 mod signals;
 pub mod walk_forward;
 
 pub use candle::{PriceCandle, daily_signals};
 pub use engine::{SimulationConfig, SimulationReport, SimulationResult, simulate};
 pub use recipe::{Recipe, RecipeBundle};
+pub use risk::ObservedRisk;
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};

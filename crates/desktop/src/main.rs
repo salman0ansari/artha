@@ -4,6 +4,7 @@ mod desk;
 mod evidence;
 mod lab;
 mod presets;
+mod price_import;
 #[cfg(feature = "upstox")]
 mod quotes;
 mod research;
@@ -37,6 +38,7 @@ struct Desk {
     loading: bool,
     queued: bool,
     picking: bool,
+    price_path: Option<price_import::Prompt>,
     searching: bool,
     error: Option<String>,
     range: usize,
@@ -73,6 +75,7 @@ enum Action {
     Inspect(usize),
     Forget,
     Open,
+    PricePath(price_import::Command),
     Switch,
     Refresh,
     Search,
@@ -109,6 +112,7 @@ impl Desk {
             loading: false,
             queued: false,
             picking: false,
+            price_path: None,
             searching: false,
             error: None,
             range: 2,
@@ -131,13 +135,15 @@ impl Desk {
             self.queued = true;
             return;
         }
-        let (tx, rx) = oneshot::channel();
         self.view.links = std::sync::Arc::new(self.explorer.links.clone());
-        if self
-            .worker
-            .try_send(Job::Chart(self.view.clone(), edit, tx))
-            .is_err()
-        {
+        self.submit_chart(edit, None, cx);
+    }
+
+    fn submit_chart(&mut self, edit: Edit, pending: Option<View>, cx: &mut Context<Self>) {
+        let (tx, rx) = oneshot::channel();
+        let view = pending.as_ref().unwrap_or(&self.view).clone();
+        if self.worker.try_send(Job::Chart(view, edit, tx)).is_err() {
+            self.price_path = None;
             self.error = Some("Database worker unavailable. Restart Artha.".into());
             return;
         }
@@ -146,12 +152,19 @@ impl Desk {
             let result = rx.await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
+                this.price_path = None;
                 if std::mem::take(&mut this.queued) {
                     this.load(Edit::Browse, cx);
                     return;
                 }
                 match result {
                     Ok(Ok(mut data)) => {
+                        if let Some(view) = pending {
+                            this.cursor = None;
+                            this.searching = false;
+                            this.presets = Presets::default();
+                            this.view = view;
+                        }
                         if let Some(target) = data.recalled.take() {
                             this.restore_preset(target);
                         }
@@ -240,7 +253,11 @@ impl Desk {
     }
 
     fn dropped(&mut self, paths: &ExternalPaths, _: &mut Window, cx: &mut Context<Self>) {
-        if self.loading || self.picking || self.controls.palette.is_some() {
+        if self.loading
+            || self.picking
+            || self.controls.palette.is_some()
+            || self.price_path.is_some()
+        {
             return;
         }
         if matches!(self.pane, Some(Pane::Lab(_))) {
@@ -268,6 +285,12 @@ impl Desk {
     }
 
     fn action(&mut self, a: Action, cx: &mut Context<Self>) {
+        if self.price_path.is_some() {
+            if let Action::PricePath(command) = a {
+                self.price_command(command, cx);
+            }
+            return;
+        }
         if self.picking
             || (self.loading
                 && (self.explorer.panel.is_some() || self.presets.open || self.pane.is_some()))
@@ -365,6 +388,7 @@ impl Desk {
             }
             Action::Refresh if self.explorer.panel.is_some() => self.research(cx),
             Action::Open if !self.view.demo && !self.loading => {
+                let prices = self.accepts_prices();
                 self.picking = true;
                 let pick = cx.prompt_for_paths(PathPromptOptions {
                     files: true,
@@ -388,6 +412,9 @@ impl Desk {
                                 }
                             }
                             Ok(Ok(None)) => (),
+                            _ if prices && this.accepts_prices() && !this.loading => {
+                                this.price_path = Some(Default::default());
+                            }
                             _ => {
                                 this.error = Some(
                                     "Picker unavailable. Drop a CSV onto the workspace.".into(),
@@ -448,6 +475,9 @@ impl Desk {
     }
 
     fn inspect(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.price_path.is_some() {
+            return;
+        }
         let (origin, w) = self.hit.get();
         if w <= 0. {
             return;
@@ -466,6 +496,10 @@ impl Desk {
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         let cmd = key.modifiers.platform || key.modifiers.control;
+        if self.price_path.is_some() && !(cmd && key.key == "w") {
+            self.price_key(event, cx);
+            return;
+        }
         if self.desk_key(event, cx) {
             return;
         }
@@ -513,6 +547,13 @@ impl Desk {
                 research::page_size(window.viewport_size().height.into()),
                 cx,
             );
+            return;
+        }
+        // Dismiss a Desk error before changing the active filter, saved
+        // chart editor or pinned session. Other panels keep their own keys.
+        if !cmd && key.key == "escape" && self.error.is_some() && self.accepts_prices() {
+            self.error = None;
+            cx.notify();
             return;
         }
         if self.presets.open {

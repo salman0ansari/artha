@@ -2,6 +2,7 @@
 //! The optional Quotes tab is separate from local charts and ledger marks.
 mod desk;
 mod panels;
+mod price_import;
 #[cfg(feature = "upstox")]
 mod quotes;
 mod workspace;
@@ -1260,6 +1261,9 @@ impl Render for Desk {
             .child(self.footer())
             .when_some(self.controls.palette.as_ref(), |s, menu| {
                 s.child(self.launcher(menu, cx))
+            })
+            .when_some(self.price_path.as_ref(), |s, prompt| {
+                s.child(self.price_dialog(prompt, cx))
             })
     }
 }

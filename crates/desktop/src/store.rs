@@ -526,6 +526,45 @@ mod tests {
     }
 
     #[test]
+    fn confirmed_price_paths_preserve_provenance_and_roll_back_late_failures() -> Result<()> {
+        use std::fs;
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("daily prices.csv");
+        let db = Database::memory()?;
+        let view = View::default();
+        let request = |p: &std::path::Path| read(&db, &view, Edit::Import(p.to_owned()));
+
+        assert!(request(&path).is_err());
+        assert!(request(dir.path()).is_err());
+        assert!(db.instruments()?.is_empty());
+        let first = "NSE:ONE,2025-01-02,100,105,98,101,5,fixture-A";
+        let second = "NSE:TWO,2025-01-02,20,25,18,20,1,fixture-B";
+        fs::write(&path, format!("{}\n{first}\n", artha_data::CSV_HEADER))?;
+        let imported = request(&path)?;
+        assert_eq!(imported.notice.as_deref(), Some("1 added  ·  0 duplicates"));
+        assert_eq!(imported.sources, ["fixture-A"]);
+        assert_eq!(
+            request(&path)?.notice.as_deref(),
+            Some("0 added  ·  1 duplicates")
+        );
+
+        // A late failure rolls back both a new bar and duplicate provenance.
+        let duplicate = first.replace("fixture-A", "other-batch");
+        for bad in ["malformed", "NSE:ONE,2025-01-02,100,105,98,103,5,conflict"] {
+            fs::write(
+                &path,
+                format!("{}\n{second}\n{duplicate}\n{bad}\n", artha_data::CSV_HEADER),
+            )?;
+            assert!(request(&path).is_err());
+            assert_eq!(db.instruments()?, ["NSE:ONE"]);
+            assert_eq!(db.sources("NSE:ONE")?, ["fixture-A"]);
+            assert_eq!(db.bars("NSE:ONE")?[0].close_paise, 10100);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn sample_navigation_watchlist_and_source_are_isolated() {
         let dir = tempfile::tempdir().unwrap();
         let worker = spawn(Some(dir.path().join("workspace.db"))).unwrap();

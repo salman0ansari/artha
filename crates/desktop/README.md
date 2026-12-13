@@ -18,6 +18,8 @@ From the repository root, run `cargo run --locked -p artha-desktop -- --demo` fo
 | B | Strategy Lab → Basket replay | Select two or more NSE/BSE stocks with matching eligible sessions and an optional benchmark. |
 | E | Chart → Report | Preview the chosen observation, then explicitly export a new Markdown file. |
 
+On the local **Desk → Chart**, **Open CSV** or Ctrl/Cmd+O starts the system file picker. If it’s unavailable, type or paste one absolute `.csv` path (including any spaces, without quotes). Press **Enter** to review the filename, then **Ctrl/Cmd+Enter** to import. Backspace edits the reviewed path; Esc cancels either step. Typing and reviewing never open the file. Artha keeps no path history. The same [validation and all-or-nothing import](../../docs/local-workspace.md#csv-contract) apply. Cancelling the system picker does not start manual entry; dropping a price CSV onto the Desk still imports directly.
+
 In Market and Research, **Choose CSV**, Ctrl/Cmd+O or a single dropped CSV selects a read-only source for that panel. It does not import bars. Use local UTF-8 inputs (8 MiB / 50,000 rows maximum). Only the Desk accepts price imports. The selected file is reread on Apply and when returning to a complete panel. Validated filing and calendar inputs are also reread on desk selection or refresh, never when moving the crosshair. Clear the panel source to unlink it. Panel inputs stay in memory; switching between demo and local mode clears them.
 
 - Dates are YYYY-MM-DD at end of day in India. The first local input may start with your chart's instrument or closing date. Check these against the file. Option rates are annual continuously compounded percentages, e.g. `5` means 5%. No rates are assumed for local files.

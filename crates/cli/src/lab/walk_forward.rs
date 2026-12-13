@@ -1,6 +1,8 @@
 //! One local, audited grid. No provider, optimizer, persistent state or orders.
+mod csv;
+
 use super::{Dataset, Output};
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use artha_analytics::{
     Side,
     strategies::{
@@ -10,6 +12,12 @@ use artha_analytics::{
 };
 use artha_domain::format_inr;
 use std::{io, io::Write, path::PathBuf};
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Format {
+    Text,
+    Csv,
+}
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -27,9 +35,18 @@ pub struct Args {
     /// Sessions between successive cutoffs; cannot be smaller than validation.
     #[arg(long)]
     step: usize,
+    /// Text (default) or CSV v1: one row per completed fold. Use --json instead for all trades and equity marks.
+    #[arg(long, value_enum)]
+    format: Option<Format>,
 }
 
 pub(super) fn run(args: Args, db: Option<PathBuf>, out: &Output) -> Result<()> {
+    // A global --json can precede the subcommand. Check the resolved flags
+    // before reading the plugin or workspace, regardless of argument order.
+    ensure!(
+        args.format.is_none() || !out.json,
+        "--format cannot be combined with --json"
+    );
     let grid = RecipeBundle::read(&args.plugin)?;
     let plan = Plan {
         initial_train: args.train,
@@ -39,15 +56,28 @@ pub(super) fn run(args: Args, db: Option<PathBuf>, out: &Output) -> Result<()> {
     plan.validate_grid(&grid)?;
     let bars = args.input.history(db, out)?;
     let report = evaluate(&bars, &grid, plan)?;
-    out.show(&report, |writer| print(writer, &report))
+    match args.format.unwrap_or(Format::Text) {
+        Format::Text => out.show(&report, |writer| print(writer, &report)),
+        Format::Csv => {
+            let ledger = csv::render(&report, out.demo)?;
+            let mut writer = io::stdout().lock();
+            writer.write_all(ledger.as_bytes())?;
+            writer.flush()?;
+            Ok(())
+        }
+    }
 }
 
-fn ledger(w: &mut dyn Write, label: &str, result: &SimulationResult) -> io::Result<()> {
-    let pending = match result.pending_side {
+fn pending_side(side: Option<Side>) -> &'static str {
+    match side {
         Some(Side::Buy) => "buy",
         Some(Side::Sell) => "sell",
         None => "none",
-    };
+    }
+}
+
+fn ledger(w: &mut dyn Write, label: &str, result: &SimulationResult) -> io::Result<()> {
+    let pending = pending_side(result.pending_side);
     writeln!(
         w,
         "  {label:<5} {:+.2}% / max drawdown {:.2}% / fills {} / skipped {} / fees {} / slippage {}",

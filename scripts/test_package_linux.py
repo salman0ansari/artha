@@ -21,6 +21,14 @@ set -eu
 case "$*" in
     "--demo --json quote NSE:ALPHA")
         echo '{"synthetic_demo":true,"data":{"bar":{"instrument":"NSE:ALPHA"},"sources":["Synthetic demo"]}}' ;;
+    "--json lab check "*)
+        test -s "$4"
+        test "$(basename "$4")" = strategy-demo.json
+        echo '{"data":{"id":"demo-swing"}}' ;;
+    "--demo --json lab walk-forward BSE:900001 --plugin "*)
+        test -s "$7"
+        test "$(basename "$7")" = walk-forward.json
+        echo '{"synthetic_demo":true,"data":{"folds":[{},{"validation_result":{"ending_equity_paise":993606,"ending_shares":34,"trades":[{}],"pending_side":"sell"}}]}}' ;;
     "--json import prices.csv")
         test -f prices.csv
         if test -f "$ARTHA_DB"; then
@@ -83,15 +91,23 @@ for name in ['artha-desktop', 'unrelated', 'artha']:
         outer = hashlib.sha256(archive.read_bytes()).hexdigest()
         self.assertEqual((self.out / pkg.SUMS).read_text(), f"{outer}  {pkg.ARCHIVE}\n")
         with tarfile.open(archive) as tar:
-            self.assertEqual(tar.getnames(), ["bin/artha", "bin/artha-desktop", pkg.SUMS])
+            self.assertEqual(tar.getnames(), [
+                "bin/artha", "bin/artha-desktop",
+                "examples/strategy-demo.json", "examples/walk-forward.json", pkg.SUMS,
+            ])
             inner = ""
             for item in tar:
                 self.assertEqual((item.uid, item.gid, item.mtime), (0, 0, 0))
                 self.assertEqual((item.uname, item.gname), ("", ""))
-                if item.name.startswith("bin/"):
-                    self.assertEqual(item.mode, 0o755)
-                    digest = hashlib.sha256(tar.extractfile(item).read()).hexdigest()
+                self.assertEqual(item.mode, 0o755 if item.name.startswith("bin/") else 0o644)
+                if item.name != pkg.SUMS:
+                    contents = tar.extractfile(item).read()
+                    digest = hashlib.sha256(contents).hexdigest()
                     inner += f"{digest}  {item.name}\n"
+                    if item.name.startswith("examples/"):
+                        self.assertEqual(contents, (
+                            pkg.ROOT / "crates" / "cli" / "fixtures" / Path(item.name).name
+                        ).read_bytes())
             self.assertEqual(tar.extractfile(pkg.SUMS).read().decode(), inner)
         self.assertFalse((self.root / "outside.sqlite3").exists())
         os.utime(self.root / "artha", (100, 200))
@@ -138,6 +154,7 @@ for name in ['artha-desktop', 'unrelated', 'artha']:
 
     def test_smoke_failures_leave_no_candidate(self):
         for bad in (
+            CLI.replace("993606", "993607"),
             CLI.replace("10432", "10433"),
             CLI.replace('"synthetic_demo":true', '"synthetic_demo":false'),
             CLI.replace("case ", ': > "$ARTHA_DB"\ncase '),
@@ -154,6 +171,33 @@ for name in ['artha-desktop', 'unrelated', 'artha']:
             self.run_fixture(self.out)
         self.assertFalse(self.out.exists())
 
+    def test_example_files_must_be_small_and_regular(self):
+        source = self.root / "simulated-source"
+        fixtures = source / "crates" / "cli" / "fixtures"
+        fixtures.mkdir(parents=True)
+        for name in pkg.EXAMPLES:
+            (fixtures / name).write_bytes((pkg.ROOT / "crates" / "cli" / "fixtures" / name).read_bytes())
+        candidate = fixtures / "walk-forward.json"
+        with patch.object(pkg, "ROOT", source):
+            candidate.write_bytes(b"x" * (pkg.MAX_EXAMPLE_BYTES + 1))
+            with self.assertRaisesRegex(ValueError, "invalid bundled example"):
+                self.run_fixture(self.out)
+            self.assertFalse(self.out.exists())
+            candidate.unlink()
+            candidate.symlink_to(fixtures / "strategy-demo.json")
+            with self.assertRaisesRegex(ValueError, "invalid bundled example"):
+                self.run_fixture(self.out)
+            self.assertFalse(self.out.exists())
+            # Reject directory redirects too, even for a correctly named file.
+            candidate.unlink()
+            candidate.write_bytes(b"{}")
+            elsewhere = self.root / "redirect-target"
+            fixtures.rename(elsewhere)
+            fixtures.symlink_to(elsewhere, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "invalid bundled example"):
+                self.run_fixture(self.out)
+            self.assertFalse(self.out.exists())
+
     def test_archive_with_extra_path_is_rejected_before_smoke(self):
         archive = self.root / "wrong.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
@@ -163,9 +207,9 @@ for name in ['artha-desktop', 'unrelated', 'artha']:
         with self.assertRaisesRegex(ValueError, "unexpected archive entry"):
             pkg.verify(archive, self.root)
 
-    def test_wrong_binary_checksum_is_rejected_before_smoke(self):
+    def test_wrong_archive_checksum_is_rejected_before_smoke(self):
         with patch.object(pkg, "manifest", side_effect=[b"tampered", b"actual"]):
-            with self.assertRaisesRegex(ValueError, "binary checksum mismatch"):
+            with self.assertRaisesRegex(ValueError, "archive checksum mismatch"):
                 self.run_fixture(self.out)
         self.assertFalse(self.out.exists())
 

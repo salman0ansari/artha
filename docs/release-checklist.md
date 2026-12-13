@@ -43,12 +43,15 @@ python3 -B scripts/package_linux.py "$HOME/artha-candidate"
 The script builds both binaries in one locked Cargo release invocation with
 default features. There is no market data download or credential requirement.
 It reads Cargo's reported executable paths, checks the native architecture and
-packages only `bin/artha`, `bin/artha-desktop` and their `SHA256SUMS`.
+packages only the two executables, the two bundled synthetic JSON recipes
+under `examples/`, and their `SHA256SUMS`. No prices or real history are included.
 It then checks the archived files and runs them with a private temporary home:
 
 - desktop `--help` loads without opening a display;
 - CLI `--demo --json quote NSE:ALPHA` reports a synthetic source without
   creating a workspace;
+- the archived recipe copies validate and replay the audited synthetic equity fold
+  with one fill, 34 marked shares, and an unexecuted sell;
 - an invented CSV imports once, counts as a duplicate on reimport and returns
   the expected source and close of 10,432 paise after reopening SQLite.
 
@@ -85,6 +88,9 @@ failure. No system directories or shell profiles change.
   cd "$prefix"
   sha256sum --check SHA256SUMS
   ./bin/artha --demo quote NSE:ALPHA
+  ./bin/artha --demo lab walk-forward BSE:900001 \
+    --plugin examples/walk-forward.json --through 2025-04-03 \
+    --train 44 --validation 10 --step 10
   ./bin/artha-desktop --help
 )
 ```

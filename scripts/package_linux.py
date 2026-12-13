@@ -17,6 +17,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BINS = ("artha", "artha-desktop")
+EXAMPLES = ("strategy-demo.json", "walk-forward.json")
+MAX_EXAMPLE_BYTES = 32 * 1024
 ARCHIVE = "artha-linux-x86_64.tar.gz"
 SUMS = "SHA256SUMS"
 
@@ -71,31 +73,45 @@ def checksum(path, label):
     return f"{digest}  {label}\n".encode("ascii")
 
 
-def manifest(paths):
-    return b"".join(checksum(paths[name], f"bin/{name}") for name in BINS)
+def items(paths, examples):
+    """Only these two executables and two bundled synthetic recipe grids."""
+    return [(f"bin/{name}", paths[name], 0o755) for name in BINS] + [
+        (f"examples/{name}", examples[name], 0o644) for name in EXAMPLES
+    ]
+
+
+def manifest(paths, examples):
+    return b"".join(checksum(path, name) for name, path, _mode in items(paths, examples))
 
 
 def pack(archive, paths):
+    examples = {name: ROOT / "crates" / "cli" / "fixtures" / name for name in EXAMPLES}
+    for path in paths.values():
+        check_binary(path)
+    for name, path in examples.items():
+        require(
+            path.is_file() and path.resolve(strict=True) == path.absolute()
+            and 0 < path.stat().st_size <= MAX_EXAMPLE_BYTES,
+            f"invalid bundled example: {name}",
+        )
     # TarInfo defaults to zero uid/gid/mtime and empty owner/group names.
     with (
         archive.open("xb") as raw,
         gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0, compresslevel=6) as gz,
         tarfile.open(fileobj=gz, mode="w|", format=tarfile.USTAR_FORMAT) as tar,
     ):
-        for name in BINS:
-            path = paths[name]
-            check_binary(path)
-            info = tarfile.TarInfo(f"bin/{name}")
-            info.size, info.mode = path.stat().st_size, 0o755
+        for name, path, mode in items(paths, examples):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = path.stat().st_size, mode
             with path.open("rb") as src:
                 tar.addfile(info, src)
-        sums = manifest(paths)
+        sums = manifest(paths, examples)
         info = tarfile.TarInfo(SUMS)
         info.size, info.mode = len(sums), 0o644
         tar.addfile(info, io.BytesIO(sums))
 
 
-def smoke(paths, work):
+def smoke(paths, examples, work):
     work.mkdir()
     env = {
         "PATH": os.defpath,
@@ -131,6 +147,21 @@ def smoke(paths, work):
         and demo["data"]["sources"] == ["Synthetic demo"],
         "incorrect demo quote",
     )
+    recipe = query("lab", "check", examples["strategy-demo.json"])
+    require(recipe["id"] == "demo-swing", "invalid archived strategy recipe")
+    walk = json.loads(run(
+        "artha", "--demo", "--json", "lab", "walk-forward", "BSE:900001",
+        "--plugin", examples["walk-forward.json"], "--through", "2025-04-03",
+        "--train", "44", "--validation", "10", "--step", "10",
+    ))
+    require(walk["synthetic_demo"] is True and len(walk["data"]["folds"]) == 2,
+            "archived walk-forward example did not return two synthetic holdouts")
+    end = walk["data"]["folds"][1]["validation_result"]
+    require(
+        end["ending_equity_paise"] == 993606 and end["ending_shares"] == 34
+        and len(end["trades"]) == 1 and end["pending_side"] == "sell",
+        "archived walk-forward replay differs from the audited demo",
+    )
     require(not any(work.iterdir()), "desktop help or demo wrote to the workspace")
 
     (work / "prices.csv").write_text(
@@ -150,13 +181,16 @@ def smoke(paths, work):
 def verify(archive, scratch):
     # Exercise the *archived* bytes. Never extract arbitrary member paths or links.
     paths = {name: scratch / name for name in BINS}
-    expected = {f"bin/{name}": path for name, path in paths.items()}
-    expected[SUMS] = scratch / "installed-sums"
+    (scratch / "examples").mkdir()
+    examples = {name: scratch / "examples" / name for name in EXAMPLES}
+    expected = {name: (path, mode) for name, path, mode in items(paths, examples)}
+    expected[SUMS] = (scratch / "installed-sums", 0o644)
     with gzip.open(archive, "rb") as gz, tarfile.open(fileobj=gz, mode="r:") as tar:
         for member in tar:
             require(member.name in expected and member.isfile(), "unexpected archive entry")
-            path = expected.pop(member.name)
-            mode = 0o644 if member.name == SUMS else 0o755
+            path, mode = expected.pop(member.name)
+            if member.name.startswith("examples/"):
+                require(0 < member.size <= MAX_EXAMPLE_BYTES, "invalid archived example size")
             require(member.mode == mode, f"wrong permissions: {member.name}")
             with tar.extractfile(member) as src, path.open("xb") as dst:
                 shutil.copyfileobj(src, dst)
@@ -166,10 +200,10 @@ def verify(archive, scratch):
             pass
     require(not expected, "incomplete archive")
     require(
-        (scratch / "installed-sums").read_bytes() == manifest(paths),
-        "binary checksum mismatch",
+        (scratch / "installed-sums").read_bytes() == manifest(paths, examples),
+        "archive checksum mismatch",
     )
-    smoke(paths, scratch / "smoke")
+    smoke(paths, examples, scratch / "smoke")
 
 
 def package(destination):
